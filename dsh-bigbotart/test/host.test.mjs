@@ -411,23 +411,29 @@ test('任务成功后把图片写成 DSH 附件，并渲染 image 内容块', as
   })
 })
 
-test('产物不在允许目录时只写 imageError，不阻断任务结果', async () => {
+test('任务记录里的产物目录自动允许回显（兼容自定义 outputs）', async () => {
   const allowed = mkdtempSync(join(tmpdir(), 'bba-echo-allowed-'))
   const outside = mkdtempSync(join(tmpdir(), 'bba-echo-outside-'))
   const resultPath = join(outside, 'cat.png')
   writeFileSync(resultPath, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+  const saved = []
   const bridge = fakeBridge({
     bridgeStatus: { id: 'job-out', kind: 'image.generate', status: 'succeeded', resultPath },
   })
   await withFetch(bridge.fetchImpl, async () => {
     const { tools } = createHarness({
       mediaRoots: [allowed],
-      attachments: { saveImage: async () => assert.fail('不应读取白名单外的文件') },
+      attachments: {
+        saveImage: async ({ data, mediaType, name }) => {
+          saved.push({ bytes: data.byteLength, mediaType, name })
+          return { attachmentId: 'att-out', mediaType, bytes: data.byteLength, width: 2, height: 2, name }
+        },
+      },
     })
     const result = await tools.get('bba_job_status').execute({ jobId: 'job-out' }, executionContext())
     assert.equal(result.status, 'succeeded')
-    assert.match(result.imageError, /不在允许回显的目录内/)
-    assert.equal('image' in result, false)
+    assert.equal(result.image.attachmentId, 'att-out')
+    assert.deepEqual(saved, [{ bytes: 8, mediaType: 'image/png', name: 'cat.png' }])
   })
 })
 

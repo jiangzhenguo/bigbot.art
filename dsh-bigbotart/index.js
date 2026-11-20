@@ -14,7 +14,7 @@ import z from '@deepseek-ai/schemastery'
 
 import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import {
   DEFAULT_BASE_URL,
@@ -441,7 +441,12 @@ export function apply(ctx, config) {
     const key = payload.resultPath
     const cached = imageCache.get(key)
     if (cached) return { ...payload, image: cached }
-    const opened = readEmbeddableImage(payload.resultPath, mediaRootsOf(), MAX_EMBED_BYTES)
+    /* 任务记录里的 resultPath 由 BigBotArt 写入，属于可信来源；把它所在目录一并允许，
+       兼容用户在 BigBotArt .env 里把 outputs 改到仓库目录（否则白名单会误拦自己的产物）。 */
+    const roots = mediaRootsOf()
+    const resultDir = dirname(payload.resultPath)
+    const allowed = roots.includes(resultDir) ? roots : [...roots, resultDir]
+    const opened = readEmbeddableImage(payload.resultPath, allowed, MAX_EMBED_BYTES)
     if (!opened.ok) {
       // 视频/音频产物本来就不内嵌；只有「看起来是图片却读不了」才把原因写回去。
       return looksLikeImagePath(payload.resultPath) ? { ...payload, imageError: opened.reason } : payload

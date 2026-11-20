@@ -1,6 +1,6 @@
 {
   "name": "@jiangzhenguo/dsh-bigbotart",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "license": "MIT",
   "description": "DSH plugin that lets the agent drive local BigBotArt video, image, image-edit and speech generation over the remote-access RPC bridge",
   "type": "module",
