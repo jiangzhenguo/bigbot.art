@@ -31,10 +31,23 @@ const api: BigBotArtApi = {
   savePngAsset: (input: { name: string; dataUrl: string; projectId?: string; tags?: string[] }) =>
     ipcRenderer.invoke(ch('savePngAsset'), input),
   checkProviders: () => ipcRenderer.invoke(ch('checkProviders')),
+  h3ImageStatus: () => ipcRenderer.invoke(ch('h3ImageStatus')),
   submitRender: (req: RenderRequest) => ipcRenderer.invoke(ch('submitRender'), req),
   renderStatus: (provider, handle) => ipcRenderer.invoke(ch('renderStatus'), provider, handle),
   cancelRender: (provider, handle) => ipcRenderer.invoke(ch('cancelRender'), provider, handle),
   queueStatus: () => ipcRenderer.invoke(ch('queueStatus')),
+  bridgeSubmit: (req) => ipcRenderer.invoke(ch('bridgeSubmit'), req),
+  bridgeStatus: (jobId) => ipcRenderer.invoke(ch('bridgeStatus'), jobId),
+  bridgeList: (filter) => ipcRenderer.invoke(ch('bridgeList'), filter),
+  bridgeCancel: (jobId) => ipcRenderer.invoke(ch('bridgeCancel'), jobId),
+  bridgeRetry: (jobId) => ipcRenderer.invoke(ch('bridgeRetry'), jobId),
+  bridgeDelete: (jobId) => ipcRenderer.invoke(ch('bridgeDelete'), jobId),
+  bridgeUpload: (input) => ipcRenderer.invoke(ch('bridgeUpload'), input),
+  onBridgeChanged: (cb) => {
+    const listener = (_e: unknown, job: unknown) => cb(job as never);
+    ipcRenderer.on(ch('onBridgeChanged'), listener);
+    return () => ipcRenderer.removeListener('bridge-changed', listener);
+  },
   onQueueChanged: (cb) => {
     const listener = (_e: unknown, jobs: unknown) => cb(jobs as never);
     ipcRenderer.on(ch('onQueueChanged'), listener);
@@ -191,6 +204,7 @@ const api: BigBotArtApi = {
     ipcRenderer.invoke(ch('llmTestConnection'), input),
   llmListRemoteModels: (input: { baseUrl: string; apiKey?: string; providerId?: string }) =>
     ipcRenderer.invoke(ch('llmListRemoteModels'), input),
+  llmListCursorModels: () => ipcRenderer.invoke(ch('llmListCursorModels')),
   credentialSet: (providerId: string, apiKey: string) =>
     ipcRenderer.invoke(ch('credentialSet'), providerId, apiKey),
   credentialDelete: (providerId: string) => ipcRenderer.invoke(ch('credentialDelete'), providerId),

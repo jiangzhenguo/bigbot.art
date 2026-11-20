@@ -101,6 +101,25 @@ describe('按行选卡', () => {
     expect(selectCardsForRow(row, headRole, cards).map((c) => c.nodeId)).toEqual(['hall']);
   });
 
+  it('场景列点名优先挂场景卡,角色列只挂人', () => {
+    const head = [...HEAD, '衔接', '角色', '场景'];
+    const row = ['1', '宫殿里猫猫人登场', '', '中景', '固定', '5', '否', '', '硬切', '猫猫人', '破败宫殿'];
+    expect(selectCardsForRow(row, head, cards).map((c) => c.nodeId).sort()).toEqual(['cat', 'hall']);
+  });
+
+  it('场景列已填时不靠画面描述误挂别的场景', () => {
+    const more = collectMaterializeCards([
+      ...[
+        { id: 'cat', kind: 'image-stitch', label: '锦衣卫猫猫人 · 人物卡' },
+        { id: 'hall', kind: 'image-gen', label: '破败宫殿 · 场景卡' },
+        { id: 'street', kind: 'image-gen', label: '场景卡·夜景街道' },
+      ],
+    ]);
+    const head = [...HEAD, '衔接', '角色', '场景'];
+    const row = ['1', '破败宫殿大殿与远处夜景街道招牌', '', '大远景', '固定', '5', '否', '', '硬切', '', '破败宫殿'];
+    expect(selectCardsForRow(row, head, more).map((c) => c.nodeId)).toEqual(['hall']);
+  });
+
   it('无角色列时按画面描述命中', () => {
     const head = [...HEAD, '衔接'];
     const row = ['2', '猫猫人从阴影中走出', '', '中景', '固定', '5', '否', '', '硬切'];

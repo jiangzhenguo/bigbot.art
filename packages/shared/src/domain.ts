@@ -1162,6 +1162,10 @@ export interface RenderJob {
   error?: string;
   takeId?: string;
   resultPath?: string;
+  /** 实际执行 Provider（real 模式引擎未就绪回落 mock 时与 provider 不同）。 */
+  actualProvider?: string;
+  /** 实际执行口径；由 RenderQueue 在最终 Provider 选定后写入，不从当前设置反推。 */
+  executionMode?: 'real' | 'mock' | 'dry-run';
   /** 提交来源(RenderRequest.source 透传):'agent' 提交的任务完成后可触发 Agent 自动续跑 */
   source?: 'agent' | 'user';
   /** 🆕 Agent 会话 id(RenderRequest.threadId 透传;自动续跑用) */
@@ -1266,6 +1270,12 @@ export interface AppSettings {
   theme?: ThemePref;
   /** h3 视频生成:SSD 流式读权重(--ssd-streaming)。省 RAM(峰值≈6GB)但慢约 30%;64GB+ 默认关更快 */
   ssdStreaming?: boolean;
+  /** MiniMax-H3-Image 图像模型目录(h3 --image -d)。与视频模型目录独立。 */
+  h3ImageModelDir?: string;
+  /** 图像模式共享 Qwen3-VL 文本编码器目录(--text-encoder-dir),通常指向 MiniMax-H3/FL2VA/text_encoder。 */
+  h3ImageTextEncoderDir?: string;
+  /** true 传 --image-resident 常驻 62GiB DiT;缺省 false = 引擎默认 SSD streaming。 */
+  h3ImageResident?: boolean;
   lmStudioModel?: string;
   /** 默认档位:时间线/生成默认 tier */
   defaultTier?: QualityTier;

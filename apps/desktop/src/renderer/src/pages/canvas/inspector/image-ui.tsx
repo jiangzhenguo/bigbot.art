@@ -19,22 +19,39 @@ import {
 
 export { ASPECTS, ratioOf, BASE_RESOLUTIONS, resizeToBase } from './image-aspects';
 
+export interface ExtraResolution {
+  key: string;
+  label: string;
+  longEdge: number;
+}
+
+/** 仅 H3 Image 暴露的 4K 档;h3.c 上限 4096,mlxgen 档位保持原样。 */
+export const H3_IMAGE_EXTRA_RESOLUTIONS: ExtraResolution[] = [
+  { key: '4k', label: '4K', longEdge: 4096 },
+];
+
 export function AspectPresets({
   width,
   height,
   onChange,
   disabled,
+  extraResolutions,
 }: {
   width: number;
   height: number;
   onChange: (patch: { width: number; height: number }) => void;
   disabled?: boolean;
+  /** 引擎专属附加档位(如 H3 4K);缺省仍是 mlxgen 的 1K/1.5K/2K。 */
+  extraResolutions?: ExtraResolution[];
 }) {
   // 用容差匹配:换档后宽高四舍五入,精确比例会差 1px,精确匹配会让高亮突然消失
   const ratio = aspectKeyOf(width, height);
-  const base = baseResolutionOf(width, height);
-  // 每个档位按当前画幅等比缩放后的真实尺寸(直接显示,避免「选了 2K 却不知道出多大」)
-  const previews = BASE_RESOLUTIONS.map((r) => ({ ...r, size: resizeToBase(width, height, r.longEdge) }));
+  const available = [...BASE_RESOLUTIONS, ...(extraResolutions ?? [])];
+  const base = baseResolutionOf(width, height)
+    ?? (extraResolutions ?? []).find((r) => Math.abs(Math.max(width, height) - r.longEdge) / r.longEdge <= 0.02)
+    ?? null;
+  // 每个档位按当前画幅等比缩放后的真实尺寸(直接显示,避免「选了 4K 却不知道出多大」)
+  const previews = available.map((r) => ({ ...r, size: resizeToBase(width, height, r.longEdge) }));
   return (
     <div className="f-sec" data-od-id="field-aspect">
       <div className="f-sec-h"><span className="lbl">画幅</span></div>
@@ -82,7 +99,7 @@ export function AspectPresets({
         <span className="mut" style={{ fontSize: 10.5 }}>{ratio ? `· ${ratio} 已对齐` : ''}</span>
       </div>
       <div className="gs-sub" style={{ fontSize: 10.5 }}>
-        1K / 1.5K / 2K = <b>长边像素</b>,点选后按当前画幅等比缩放(比例不变);宽高也可直接手填
+        {available.map((r) => r.label).join(' / ')} = <b>长边像素</b>,点选后按当前画幅等比缩放(比例不变);宽高也可直接手填
       </div>
     </div>
   );

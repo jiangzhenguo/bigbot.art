@@ -254,8 +254,16 @@ export interface CursorCliOptions {
   executable?: string;
 }
 
-/** 调一次本机 cursor-agent;stream-json 实时转文本增量,终态仍返回完整工具调用。 */
-export async function completeCursorCli(context: Context, opts: CursorCliOptions = {}): Promise<AssistantMessage> {
+/**
+ * 无工具的纯文本调用。h3.write_prompt 不能打 cursor-cli://local(那不是 HTTP),
+ * 写作规范已经在 system 里,这里原样交给 cursor-agent,终态返回 result 正文。
+ */
+export function buildCursorPlainPrompt(system: string, user: string): string {
+  return [system.trim(), user.trim()].filter(Boolean).join('\n\n');
+}
+
+/** 调一次本机 cursor-agent,返回 stream-json 的最终 result 文本。 */
+export async function runCursorAgent(prompt: string, opts: CursorCliOptions & { plainText?: boolean } = {}): Promise<string> {
   if (opts.signal?.aborted) throw new Error('Cursor CLI 已取消');
   const workspace = join(tmpdir(), `bigbotart-cursor-cli-${process.pid}`);
   mkdirSync(workspace, { recursive: true, mode: 0o700 });
@@ -265,9 +273,8 @@ export async function completeCursorCli(context: Context, opts: CursorCliOptions
     '--trust', '--workspace', workspace,
   ];
   if (opts.model?.trim() && opts.model.trim().toLowerCase() !== 'auto') args.push('--model', opts.model.trim());
-  const prompt = buildCursorPrompt(context);
 
-  const finalText = await new Promise<string>((resolve, reject) => {
+  return new Promise<string>((resolve, reject) => {
     const child = spawn(executable, args, {
       cwd: workspace,
       env: { ...process.env, NO_OPEN_BROWSER: '1' },
@@ -280,6 +287,7 @@ export async function completeCursorCli(context: Context, opts: CursorCliOptions
     let err = '';
     let settled = false;
     const textStream = new CursorReplyTextStream();
+    let plainSent = '';
     const finish = (fn: () => void) => {
       if (settled) return;
       settled = true;
@@ -304,7 +312,8 @@ export async function completeCursorCli(context: Context, opts: CursorCliOptions
         if (event.timestamp_ms === undefined || event.model_call_id !== undefined) return;
         for (const block of event.message?.content ?? []) {
           if (block.type !== 'text' || typeof block.text !== 'string') continue;
-          const delta = textStream.push(block.text);
+          const delta = opts.plainText ? plainTextDelta(plainSent, block.text) : textStream.push(block.text);
+          if (opts.plainText && block.text.startsWith(plainSent)) plainSent = block.text;
           if (delta && !opts.signal?.aborted) opts.onTextDelta?.(delta);
         }
         return;
@@ -364,5 +373,27 @@ export async function completeCursorCli(context: Context, opts: CursorCliOptions
     });
     child.stdin.end(prompt);
   });
+}
+
+function plainTextDelta(sent: string, next: string): string {
+  if (next.startsWith(sent)) return next.slice(sent.length);
+  return next;
+}
+
+/** 调一次本机 cursor-agent;stream-json 实时转文本增量,终态仍返回完整工具调用。 */
+export async function completeCursorCli(context: Context, opts: CursorCliOptions = {}): Promise<AssistantMessage> {
+  const finalText = await runCursorAgent(buildCursorPrompt(context), opts);
   return toCursorAssistantMessage(finalText);
+}
+
+/** 无工具写作。返回模型正文,不套 BigBotArt 的 toolCalls JSON 协议。 */
+export async function completeCursorCliText(
+  input: { system: string; user: string; model?: string },
+  opts: Omit<CursorCliOptions, 'model'> = {},
+): Promise<string> {
+  return runCursorAgent(buildCursorPlainPrompt(input.system, input.user), {
+    ...opts,
+    model: input.model,
+    plainText: true,
+  });
 }

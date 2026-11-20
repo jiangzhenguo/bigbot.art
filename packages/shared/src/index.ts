@@ -67,6 +67,8 @@ export interface BigBotArtApi {
   savePngAsset(input: { name: string; dataUrl: string; projectId?: string; tags?: string[] }): Promise<{ ok: boolean; assetId?: string; error?: string }>;
   // Provider / 渲染任务
   checkProviders(): Promise<Record<string, import('./provider').ProviderStatus>>;
+  /** 轻量探测 h3.c 图像模式与两个模型目录;不加载权重、不触发推理。 */
+  h3ImageStatus(): Promise<import('./provider').ProviderStatus>;
   submitRender(req: import('./provider').RenderRequest): Promise<import('./provider').RenderJobHandle>;
   renderStatus(provider: string, handle: { providerTaskId: string }): Promise<import('./provider').RenderStatus>;
   cancelRender(provider: string, handle: { providerTaskId: string }): Promise<void>;
@@ -74,6 +76,16 @@ export interface BigBotArtApi {
   queueStatus(): Promise<import('./domain').RenderJob[]>;
   /** 渲染队列变更推送(主进程同 tick 去抖合并,推送精简视图;返回退订函数;首次全量用 queueStatus()) */
   onQueueChanged(cb: (jobs: import('./domain').RenderJob[]) => void): () => void;
+  // 外部直调任务（DSH / CLI）；不创建项目或画布节点
+  bridgeSubmit(req: import('./bridge').BridgeJobRequest): Promise<import('./bridge').BridgeSubmitResult>;
+  bridgeStatus(jobId: string): Promise<import('./bridge').BridgeJob | null>;
+  bridgeList(filter?: import('./bridge').BridgeListFilter): Promise<import('./bridge').BridgeJobPage>;
+  bridgeCancel(jobId: string): Promise<import('./bridge').BridgeActionResult>;
+  bridgeRetry(jobId: string): Promise<import('./bridge').BridgeSubmitResult>;
+  /** 只删除任务索引记录，不删除产物文件；在途任务须先取消。 */
+  bridgeDelete(jobId: string): Promise<import('./bridge').BridgeActionResult>;
+  bridgeUpload(input: import('./bridge').BridgeUploadRequest): Promise<import('./bridge').BridgeUploadResult>;
+  onBridgeChanged(cb: (job: import('./bridge').BridgeJob) => void): () => void;
   // 项目 / 画布
   listProjects(): Promise<import('./domain').Project[]>;
   createProject(name: string): Promise<import('./domain').Project>;
@@ -346,6 +358,8 @@ export interface BigBotArtApi {
   llmTestConnection(input: { baseUrl: string; apiKey?: string; providerId?: string }): Promise<import('./domain').LlmConnectionTest>;
   /** 枚举远端 /v1/models 全量清单(添加模型弹层);providerId 给定则从钥匙串取凭据 */
   llmListRemoteModels(input: { baseUrl: string; apiKey?: string; providerId?: string }): Promise<{ ok: boolean; models: string[]; error?: string }>;
+  /** 枚举本机 cursor-agent 账号可用模型(设置页 Cursor CLI 下拉);未安装或未登录时 ok:false */
+  llmListCursorModels(): Promise<{ ok: boolean; models: { id: string; label: string }[]; error?: string }>;
   /** 保存供应商凭据到 macOS 钥匙串(不回传、不落盘) */
   credentialSet(providerId: string, apiKey: string): Promise<{ ok: boolean; error?: string }>;
   /** 删除供应商凭据 */
@@ -500,9 +514,11 @@ export * from './shot-duration.js';
 export * from './second-pass.js';
 export * from './storyboard-materialize.js';
 export * from './storyboard-character-gate.js';
+export * from './storyboard-scene-gate.js';
 export * from './storyboard-schema.js';
 export * from './skill-params.js';
 export * from './agent-task.js';
 export * from './opencode-go.js';
 export * from './node-plugin.js';
 export * from './tts-voice.js';
+export * from './bridge.js';

@@ -403,12 +403,12 @@ export function TimelineInspector({
             通过上游 shot 节点连线自动入线
           </div>
         )}
-        {/* item 限宽:轨道最小 max(260px, 50%-4px) ⇒ 任何宽度下至多一行 2 个;
-            卡片自身再封顶 320px 并靠左(2026-10 用户两轮反馈「太宽」) */}
+        {/* 轨道最小 max(260px, 50%-4px) ⇒ 任何宽度下至多一行 2 个;
+            轨道与卡片都封顶 280px 并靠左,避免宽检查器里的 1fr 把卡片继续撑宽。 */}
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(max(260px, calc(50% - 4px)), 1fr))',
+            gridTemplateColumns: 'repeat(auto-fill, minmax(max(260px, calc(50% - 4px)), 280px))',
             gap: 8,
             justifyItems: 'start',
           }}
@@ -431,7 +431,7 @@ export function TimelineInspector({
                 padding: '8px 10px',
                 background: 'var(--surface-soft)',
                 width: '100%',
-                maxWidth: 320,
+                maxWidth: 280,
                 boxSizing: 'border-box',
               }}
             >

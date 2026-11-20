@@ -8,6 +8,7 @@
  * 另一次只出正文的模型调用负责落笔。`canvas.update_node` / `create_node` 直接写 shot prompt 会被拒绝。
  * 分镜表铺节点仍走 `assembleH3Prompt` 模板,不经过这里。
  */
+import { completeCursorCliText } from '@bigbotart/agent';
 import { withOpenCodeGoHeaders } from '@bigbotart/shared';
 import type { LlmProtocol } from '@bigbotart/shared';
 import { PROTOCOL_UNSUPPORTED_RE, extractTextResult, protocolOf, responseError, textCallBody, textCallUrl } from './llm-http.js';
@@ -191,6 +192,8 @@ export interface H3ChatEndpoint {
   model: string;
   /** 对话协议:缺省 chat(/chat/completions);grok 等只开 /responses 的模型走 responses */
   protocol?: LlmProtocol;
+  /** cursor-cli 没有 HTTP 端点,写作必须走本机 cursor-agent,不能 fetch baseUrl */
+  backend?: 'cursor-cli';
 }
 
 export type H3PromptCompletion =
@@ -224,6 +227,33 @@ export const TEMPERATURE_INVALID_RE = /invalid temperature|temperature.*only .*a
  *
  * 默认带 temperature=0.2(写作偏稳);若端点只允许默认值,去掉该字段重试一次。
  */
+/**
+ * 按 LLM 后端分发写作调用。
+ * Cursor CLI 的 baseUrl 是 cursor-cli://local,fetch 必然失败(2026-11-09 远端写提示词全灭)。
+ */
+export async function dispatchH3PromptCompletion(
+  endpoint: H3ChatEndpoint,
+  messages: H3PromptMessages,
+  deps?: {
+    fetchImpl?: typeof fetch;
+    cursorText?: (input: { system: string; user: string; model?: string }) => Promise<string>;
+  },
+): Promise<H3PromptCompletion> {
+  // backend 漏标时,cursor-cli:// 也绝不能 fetch(那会变成「fetch failed」)
+  const cursorCli = endpoint.backend === 'cursor-cli' || endpoint.baseUrl.startsWith('cursor-cli:');
+  if (!cursorCli) {
+    return requestH3PromptCompletion(endpoint, messages, deps?.fetchImpl);
+  }
+  const run = deps?.cursorText ?? completeCursorCliText;
+  try {
+    const text = await run({ system: messages.system, user: messages.user, model: endpoint.model });
+    if (!text.trim()) return { ok: false, error: '写提示词的模型返回空内容,没有写回节点。' };
+    return { ok: true, text, model: endpoint.model || 'cursor-default' };
+  } catch (e) {
+    return { ok: false, error: `写提示词的模型请求失败:${(e as Error).message}` };
+  }
+}
+
 export async function requestH3PromptCompletion(
   endpoint: H3ChatEndpoint,
   messages: H3PromptMessages,

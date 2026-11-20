@@ -45,29 +45,54 @@ function cinematicRow(): { head: string[]; row: string[] } {
 }
 
 describe('STORYBOARD_HEAD — 扩展列与旧表兼容', () => {
-  it('核心 10 列顺序不变，扩展 13 列只追加在尾部', () => {
-    expect(STORYBOARD_HEAD).toHaveLength(23);
-    expect([...STORYBOARD_HEAD.slice(0, 10)]).toEqual([...STORYBOARD_CORE_HEAD]);
-    expect([...STORYBOARD_HEAD.slice(10)]).toEqual([...STORYBOARD_EXTENDED_HEAD]);
+  it('核心列顺序稳定，扩展列只追加在尾部(场景列接在角色后)', () => {
+    expect(STORYBOARD_CORE_HEAD).toEqual([
+      '镜号',
+      '画面描述',
+      '对白/旁白',
+      '景别',
+      '运镜',
+      '时长(s)',
+      '需配图',
+      '提示词(可选)',
+      '衔接',
+      '角色',
+      '场景',
+    ]);
+    expect(STORYBOARD_HEAD).toHaveLength(24);
+    expect([...STORYBOARD_HEAD.slice(0, STORYBOARD_CORE_HEAD.length)]).toEqual([...STORYBOARD_CORE_HEAD]);
+    expect([...STORYBOARD_HEAD.slice(STORYBOARD_CORE_HEAD.length)]).toEqual([...STORYBOARD_EXTENDED_HEAD]);
   });
 
-  it('新分镜默认表的表头与数据行都是 23 列，核心默认值不漂移', () => {
+  it('新分镜默认表的表头与数据行都是 24 列，核心默认值不漂移', () => {
     const table = parseGfmTable(defaultStoryboardMarkdown());
     expect(table).not.toBeNull();
-    expect(table!.head).toHaveLength(23);
+    expect(table!.head).toHaveLength(24);
     expect(table!.rows).toHaveLength(1);
-    expect(table!.rows[0]).toHaveLength(23);
+    expect(table!.rows[0]).toHaveLength(24);
     expect(rowCell(table!.rows[0], table!.head, '镜号')).toBe('1');
     expect(rowCell(table!.rows[0], table!.head, '时长(s)')).toBe('5');
     expect(rowCell(table!.rows[0], table!.head, '需配图')).toBe('是');
     expect(rowCell(table!.rows[0], table!.head, '衔接')).toBe('硬切');
   });
 
-  it('旧 10 列短行读取扩展列返回空串，核心列不串位', () => {
-    const head = [...STORYBOARD_CORE_HEAD] as string[];
+  it('旧 10 列短行读取扩展列/场景列返回空串，核心列不串位', () => {
+    const head = [
+      '镜号',
+      '画面描述',
+      '对白/旁白',
+      '景别',
+      '运镜',
+      '时长(s)',
+      '需配图',
+      '提示词(可选)',
+      '衔接',
+      '角色',
+    ];
     const row = ['1', '她开门', '无', '中景', '固定', '3', '否', '', '硬切', ''];
     expect(rowCell(row, head, '画面描述')).toBe('她开门');
     expect(rowCell(row, head, '角色')).toBe('');
+    expect(rowCell(row, head, '场景')).toBe('');
     expect(rowCell(row, head, '焦段')).toBe('');
     expect(rowCell(row, head, '站位(blocking)')).toBe('');
   });

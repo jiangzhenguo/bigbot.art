@@ -233,6 +233,9 @@ const LEGACY_BUILTIN_FINGERPRINTS = new Set<string>([
   // 正文却写首帧/末帧接续 —— 与引擎「音轨参考与帧锚定互斥」冲突;
   // 且只让参考卡「在 prompt 中引用」、没要求 ref-image 连线 —— 会出现只有 ref-audio 的非法组合。
   'fnv1a-1ee6cb65-9081',
+  // music-video-subtitle:2026-11-17 之前(11119 字)。分镜只要求「衔接+角色」列,
+  // 场景卡名塞进角色列 —— 与新增「场景」列 / 场景一致性门不对齐。
+  'fnv1a-f738432c-11119',
   // handdrawn-live-video:2026-10-13 之前(3486 字)。只写「可先做 image-gen 首帧」,
   // 没锁 mode=ref-image,Agent 把环境图连成 first-frame、角色卡连成 ref-image。
   'fnv1a-b7db5dd6-3486',

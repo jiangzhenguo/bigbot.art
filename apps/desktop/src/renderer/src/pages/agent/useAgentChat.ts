@@ -16,6 +16,7 @@ import { MODEL_OPTION_FALLBACK } from './constants';
 import { restoreMsgsFromRecall } from './restore-msgs';
 import { appendStreamingDraft, clearStreamingDraft, rememberAgentEvent, resetStreamingDraft, shouldSettleAgentResponse } from './stream-state';
 import { llmDisplayName } from './llm-display';
+import { cursorVariantCaption, groupCursorModels } from '../settings/cursor-model-groups';
 
 /** 错误卡标题:模板类错误(本地模型 Prompt Template 损坏,pi-chat 已附修复指引)/ 不可达 / 其他对话失败 */
 function errorCardTitle(detail: string): string {
@@ -118,7 +119,11 @@ export function useAgentChat({ projectId, canvasId, onCanvasMutated, toastMsg, f
         ['ollama', 'Ollama', 'ollama'],
         ['pimlx', 'pi-mlx', 'mlx-provider'],
       ] as const;
-      const runtimes = await Promise.all(kinds.map(([k]) => window.bigbotart.llmLocalModels(k).catch(() => null)));
+      const [runtimes, s, cursorListed] = await Promise.all([
+        Promise.all(kinds.map(([k]) => window.bigbotart.llmLocalModels(k).catch(() => null))),
+        window.bigbotart.getSettings(),
+        window.bigbotart.llmListCursorModels().catch(() => null),
+      ]);
       runtimes.forEach((rt, i) => {
         const k = kinds[i];
         if (!rt?.available || !k) return;
@@ -134,13 +139,6 @@ export function useAgentChat({ projectId, canvasId, onCanvasMutated, toastMsg, f
             });
           });
       });
-      const s = await window.bigbotart.getSettings();
-      const cursorModel = s.llm?.kind === 'cursor-cli' ? s.llm.model : undefined;
-      opts.push({
-        name: `${cursorModel ?? '默认模型'} · Cursor CLI`,
-        sub: '本机 cursor-agent 登录态 · 无需 API Key',
-        source: { kind: 'cursor-cli', model: cursorModel },
-      });
       for (const p of s.cloudProviders ?? []) {
         if (!p.enabled || !p.models.length) continue;
         p.models.forEach((mid) =>
@@ -150,6 +148,32 @@ export function useAgentChat({ projectId, canvasId, onCanvasMutated, toastMsg, f
             source: { kind: 'cloud', provider: p.id, model: mid },
           }),
         );
+      }
+      const savedCursor = s.llm?.kind === 'cursor-cli' ? s.llm.model : undefined;
+      if (cursorListed?.ok && cursorListed.models.length > 0) {
+        for (const g of groupCursorModels(cursorListed.models)) {
+          for (const v of g.variants) {
+            const modelId = !v.id || v.id === 'auto' ? undefined : v.id;
+            opts.push({
+              name: llmDisplayName({ kind: 'cursor-cli', model: modelId }, null),
+              sub: `${cursorVariantCaption(g, v)} · Cursor CLI`,
+              source: { kind: 'cursor-cli', model: modelId },
+            });
+          }
+        }
+        if (savedCursor && savedCursor !== 'auto' && !cursorListed.models.some((m) => m.id === savedCursor)) {
+          opts.push({
+            name: llmDisplayName({ kind: 'cursor-cli', model: savedCursor }, null),
+            sub: `${savedCursor} · Cursor CLI`,
+            source: { kind: 'cursor-cli', model: savedCursor },
+          });
+        }
+      } else {
+        opts.push({
+          name: llmDisplayName({ kind: 'cursor-cli', model: savedCursor }, null),
+          sub: '本机 cursor-agent 登录态 · 无需 API Key',
+          source: { kind: 'cursor-cli', model: savedCursor },
+        });
       }
     } catch {
       /* 清单拉取失败:保留全局默认兜底 */

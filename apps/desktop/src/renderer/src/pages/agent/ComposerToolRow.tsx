@@ -2,7 +2,7 @@
  * 输入区工具行:参考图导入、模型选择、技能激活。
  * 从 AgentComposer 拆出,避免输入区单文件继续堆高。
  */
-import type { Dispatch, SetStateAction } from 'react';
+import { useState, type Dispatch, type SetStateAction } from 'react';
 import type { Asset, Skill } from '@bigbotart/shared';
 import type { ModelOption } from './types';
 import { isDesktopShell } from '../../api/shell';
@@ -34,6 +34,11 @@ export function ComposerToolRow({
   activateSkill: (skill: { skillId: string; name: string; inject?: 'full' | 'summary' }) => void;
   deactivateSkill: () => void;
 }) {
+  const [modelQuery, setModelQuery] = useState('');
+  const q = modelQuery.trim().toLowerCase();
+  const shownModels = q
+    ? modelOptions.filter((m) => m.name.toLowerCase().includes(q) || m.sub.toLowerCase().includes(q))
+    : modelOptions;
   return (
     <div className="toolrow">
       {isDesktopShell() ? (
@@ -74,17 +79,26 @@ export function ComposerToolRow({
           <path d="m6 9 6 6 6-6" />
         </svg>
       </button>
-      <div className={`pop${openPop === 'modelPop' ? ' open' : ''}`} onClick={(e) => e.stopPropagation()}>
-        {modelOptions.map((m) => (
+      <div className={`pop model-pop${openPop === 'modelPop' ? ' open' : ''}`} onClick={(e) => e.stopPropagation()}>
+        <input
+          className="pop-q"
+          placeholder="搜索模型"
+          aria-label="搜索模型"
+          value={modelQuery}
+          onChange={(e) => setModelQuery(e.target.value)}
+        />
+        {shownModels.length === 0 && <div className="pop-it dim">没有匹配的模型</div>}
+        {shownModels.map((m) => (
           <div
             className="pop-it"
             key={m.name}
             onClick={() => {
               pickModel(m);
               setOpenPop(null);
+              setModelQuery('');
             }}
           >
-            {m.sub}
+            <span className="pop-label">{m.sub}</span>
             {model === m.name ? <span className="ck">✓</span> : null}
           </div>
         ))}

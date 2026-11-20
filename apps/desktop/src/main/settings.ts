@@ -17,6 +17,10 @@ const DEFAULTS: AppSettings = {
   renderMode: 'demo',
   language: 'zh-CN',
   ssdStreaming: false,
+  h3ImageModelDir: process.env.BIGBOTART_H3_IMAGE_MODEL ?? '/Users/jiangzhenguo/ai/h3/MiniMax-H3-Image',
+  h3ImageTextEncoderDir:
+    process.env.BIGBOTART_H3_IMAGE_TEXT_ENCODER ?? '/Users/jiangzhenguo/ai/h3/MiniMax-H3/FL2VA/text_encoder',
+  h3ImageResident: false,
   lmStudioModel: 'ornith-1.5-35b-a3b-abliterated-mlx',
   defaultTier: 'default',
 };

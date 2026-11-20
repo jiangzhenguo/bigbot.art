@@ -8,8 +8,12 @@ import {
   MODEL_CAPABILITIES,
   capabilityOf,
   defaultGenerateSteps,
+  defaultEditSteps,
+  imageProviderForModel,
+  isH3ImageModel,
   normalizeModelId,
   resolveImageModel,
+  snapH3ImageSize,
   healModelForRefImages,
   supportsCapability,
   type ImageCapability,
@@ -252,5 +256,36 @@ describe('defaultGenerateSteps:缺省步数按模型(2026-10-14 Turbo=8 修复)'
       'utf8',
     );
     expect(src).toContain('defaultGenerateSteps(repoModel)');
+  });
+});
+
+describe('MiniMax H3 Image:能力、固定步数与 Provider 路由', () => {
+  it('canonical id / 短别名 / 本地目录都归一化并路由 h3image', () => {
+    for (const model of ['MiniMax/MiniMax-H3-Image', 'minimax-h3-image', 'MiniMax-H3-Image', '/models/MiniMax-H3-Image']) {
+      expect(normalizeModelId(model), model).toBe('MiniMax/MiniMax-H3-Image');
+      expect(isH3ImageModel(model), model).toBe(true);
+      expect(imageProviderForModel(model), model).toBe('h3image');
+      expect(defaultGenerateSteps(model), model).toBe(6);
+      expect(defaultEditSteps(model), model).toBe(6);
+    }
+    expect(imageProviderForModel('Qwen/Qwen-Image-2.1')).toBe('mlxgen');
+    expect(imageProviderForModel(undefined)).toBe('mlxgen');
+  });
+
+  it('仅文生图与指令参考编辑;带参考图不会被愈合回 Qwen', () => {
+    expect(supportsCapability('MiniMax/MiniMax-H3-Image', 'image.generate')).toBe(true);
+    expect(supportsCapability('MiniMax/MiniMax-H3-Image', 'image.instruction')).toBe(true);
+    for (const cap of ['image.img2img', 'image.inpaint', 'image.outpaint', 'image.upscale', 'image.multiReference'] as const) {
+      expect(supportsCapability('MiniMax/MiniMax-H3-Image', cap), cap).toBe(false);
+    }
+    const healed = healModelForRefImages('minimax-h3-image', true);
+    expect(healed.healed).toBe(false);
+    expect(healed.model).toBe('minimax-h3-image');
+  });
+
+  it('UI 落盘前把 mlxgen 尺寸规整为 32 倍数并限制在 32..4096', () => {
+    expect(snapH3ImageSize(720, 1080)).toEqual({ width: 736, height: 1088 });
+    expect(snapH3ImageSize(1, 9999)).toEqual({ width: 32, height: 4096 });
+    expect(snapH3ImageSize(undefined, Number.NaN)).toEqual({ width: 2048, height: 2048 });
   });
 });

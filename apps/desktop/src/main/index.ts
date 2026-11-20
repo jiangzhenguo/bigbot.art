@@ -52,7 +52,7 @@ import { waitUntilFlightFree } from './flight-turn';
 import { MemoryStore } from './memory';
 import { ToolHandlers } from './tool-handlers';
 import { NodePluginManager } from './node-plugins';
-import { requestH3PromptCompletion } from './h3-prompt';
+import { dispatchH3PromptCompletion } from './h3-prompt';
 import { TakeStore } from './takes';
 import { runDataMigration } from './migrate';
 import { DATA_DIR } from './workspace-paths';
@@ -261,6 +261,7 @@ logger.log(
   'info',
   `BigBotArt 启动 · BIGBOTART_DRYRUN=${process.env.BIGBOTART_DRYRUN ?? '(未设→dry-run)'} · dryRun=${dryRun} · outputs=${H3_OUTPUTS_DIR} · h3=${process.env.BIGBOTART_H3_BIN ?? '(默认)'}`,
 );
+const settings = new SettingsStore({ onWarn: (m) => logger.log('warn', m) });
 const registry = createRegistry({
   h3c: {
     dryRun,
@@ -269,13 +270,20 @@ const registry = createRegistry({
     onLog: (line) => logger.log('h3', line),
     outputDir: H3_OUTPUTS_DIR,
   },
+  h3image: {
+    dryRun,
+    binaryPath: process.env.BIGBOTART_H3_BIN,
+    modelDir: settings.get().h3ImageModelDir,
+    textEncoderDir: settings.get().h3ImageTextEncoderDir,
+    resident: settings.get().h3ImageResident,
+    onLog: (line) => logger.log('h3', line),
+    outputDir: process.env.BIGBOTART_H3_OUTPUTS ?? join(DATA_DIR, 'outputs', 'images'),
+  },
   mlxgen: {
     dryRun,
     outputDir: process.env.BIGBOTART_MLXGEN_OUTPUTS ?? join(DATA_DIR, 'outputs', 'images'),
   },
 });
-
-const settings = new SettingsStore({ onWarn: (m) => logger.log('warn', m) });
 const accel = new AccelStore(settings);
 // 启动即跑设置迁移(2026-10-28:加速类默认 6 步)。不能等用户先打开镜头检查器触发 list()。
 accel.list();
@@ -350,8 +358,14 @@ const tools = new ToolHandlers(store, assets, skills, exportSvc, queue, memory, 
       const project = store.getProject(projectId);
       const llm = project?.llmOverride ?? settings.get().llm;
       const ep = await resolveLlmEndpoint(settings.get(), llm);
-      const result = await requestH3PromptCompletion(
-        { baseUrl: ep.baseUrl, apiKey: ep.apiKey, model: ep.model, protocol: ep.protocol },
+      const result = await dispatchH3PromptCompletion(
+        {
+          baseUrl: ep.baseUrl,
+          apiKey: ep.apiKey,
+          model: ep.model,
+          protocol: ep.protocol,
+          backend: ep.backend,
+        },
         messages,
       );
       if (!result.ok) logger.log('warn', `[h3.write_prompt] ${result.error}`);
@@ -479,7 +493,7 @@ queue.onJobFinish = async (job) => {
       resultPath: job.resultPath,
       error: job.error,
     });
-  } else if (job.status === 'succeeded' || job.status === 'failed') {
+  } else if ((job.status === 'succeeded' || job.status === 'failed') && !job.nodeId.startsWith('bridge-')) {
     /* ⚠️ 兜底留痕(红线 R6:禁止静默吞错)。任务结局明确却没有 projectId 时,上面两个分支
        全落空 → 这条任务在 Take 历史里**完全不存在**,用户看到「生成成功但画布上什么都没有」,
        失败任务更是连错误都无处回查(2026-09-28 真实事故:Agent 提交漏传 projectId/canvasId,

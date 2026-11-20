@@ -60,12 +60,19 @@ export function checkStoryboardCharacterGate(opts: {
   const cards = collectMaterializeCards(canvasNodes).filter((c) => c.kind === 'character');
   const issues: StoryboardCharacterIssue[] = [];
 
+  const sceneCards = collectMaterializeCards(canvasNodes).filter((c) => c.kind === 'scene');
   // ① 角色列重复点名:不论技能,重复身份必须有真实角色卡可连。
+  // 旧表把场景卡名写进「角色」列时跳过(交给场景闸 / 场景列),避免误报缺角色卡。
   const named = new Map<string, { name: string; rows: number[] }>();
   rows.forEach((row, i) => {
+    const sceneTokens = new Set(
+      parseRoleTokens(rowCell(row, head, '场景')).map((t) => t.trim().toLowerCase()).filter(Boolean),
+    );
     for (const token of parseRoleTokens(rowCell(row, head, '角色'))) {
       const key = token.trim().toLowerCase();
       if (!key) continue;
+      if (sceneTokens.has(key)) continue;
+      if (sceneCards.some((card) => cardMatchesToken(card.name, token))) continue;
       const entry = named.get(key) ?? { name: token, rows: [] };
       entry.rows.push(i + 1);
       named.set(key, entry);

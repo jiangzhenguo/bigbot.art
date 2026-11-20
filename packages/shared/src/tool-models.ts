@@ -10,6 +10,29 @@
 
 import type { NodeKind, ToolModelBinding } from './domain.js';
 
+/** h3.c 原生图像模型。 canonical id 同时用于节点 data、能力矩阵与 Provider 路由。 */
+export const H3_IMAGE_MODEL_ID = 'MiniMax/MiniMax-H3-Image';
+
+/** 是否由独立 h3image Provider 处理(短别名和本地目录名也命中)。 */
+export function isH3ImageModel(model: string | undefined): boolean {
+  return normalizeModelId(String(model ?? '')) === H3_IMAGE_MODEL_ID;
+}
+
+/** 图片模型 → Provider 的唯一路由口径;画布 runNode 与 Agent engine.submit 必须共用。 */
+export function imageProviderForModel(model: string | undefined): 'h3image' | 'mlxgen' {
+  return isH3ImageModel(model) ? 'h3image' : 'mlxgen';
+}
+
+/** H3 画幅 UI 落盘前规整:32 倍数、32..4096;Provider 提交仍严格校验,不静默 clamp。 */
+export function snapH3ImageSize(width: unknown, height: unknown): { width: number; height: number } {
+  const edge = (value: unknown): number => {
+    const n = Number(value);
+    const finite = Number.isFinite(n) && n > 0 ? n : 2048;
+    return Math.min(4096, Math.max(32, Math.round(finite / 32) * 32));
+  };
+  return { width: edge(width), height: edge(height) };
+}
+
 /** 图片能力 key(按能力而非节点类型:一个节点类型可对应多种能力,一个模型可覆盖多种能力) */
 export type ImageCapability =
   | 'image.generate' // 文生图(image-gen 无参考图)
@@ -40,6 +63,8 @@ export const DEFAULT_TOOL_MODELS: Record<ImageCapability, string> = {
  * 用途:UI 下拉按能力过滤、提交前防呆;**不要**再手工维护第四份同构表。
  */
 export const MODEL_CAPABILITIES: Record<string, ImageCapability[]> = {
+  // h3.c 图像模式:固定 6 步;input + ref-image 合计最多 16 张。没有 latent i2i/mask/outpaint。
+  [H3_IMAGE_MODEL_ID]: ['image.generate', 'image.instruction'],
   'AbstractFramework/z-image-turbo-8bit': ['image.generate', 'image.img2img', 'image.inpaint'],
   'Qwen/Qwen-Image-2.1': ['image.generate', 'image.img2img', 'image.instruction'],
   'mlx-community/Qwen-Image-Edit-8bit': ['image.instruction', 'image.inpaint', 'image.outpaint'],
@@ -87,6 +112,10 @@ export function normalizeModelId(model: string): string {
 
 /** 短别名 / 本地目录名 → repoId(与 providers MODEL_ALIASES / 主进程 KNOWN_MODELS 同批标识) */
 const MODEL_ID_ALIASES: Record<string, string> = {
+  [H3_IMAGE_MODEL_ID]: H3_IMAGE_MODEL_ID,
+  'minimax-h3-image': H3_IMAGE_MODEL_ID,
+  'MiniMax-H3-Image': H3_IMAGE_MODEL_ID,
+  'h3-image': H3_IMAGE_MODEL_ID,
   'z-image-turbo': 'AbstractFramework/z-image-turbo-8bit',
   'qwen-image-2.1': 'Qwen/Qwen-Image-2.1',
   'qwen-2.1': 'Qwen/Qwen-Image-2.1',
@@ -203,6 +232,7 @@ export function healModelForRefImages(
  */
 export function defaultGenerateSteps(model: string | undefined): number {
   const m = String(model ?? '');
+  if (isH3ImageModel(m)) return 6; // 引擎固定 6 步;UI 只展示事实,不提交 --steps
   if (/qwen.*2\.1.*turbo/i.test(m)) return 8;
   if (/qwen.*2\.1/i.test(m)) return 40;
   return 24;
@@ -220,5 +250,6 @@ export const TURBO_EDIT_STEPS = 8;
  * - 其余 → 30
  */
 export function defaultEditSteps(model: string | undefined): number {
+  if (isH3ImageModel(model)) return 6; // 与 generate 同为固定采样表,不能显示成 30 步
   return /qwen.*2\.1.*turbo/i.test(String(model ?? '')) ? TURBO_EDIT_STEPS : DEFAULT_EDIT_STEPS;
 }

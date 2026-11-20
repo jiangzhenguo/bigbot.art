@@ -12,6 +12,8 @@ import {
   planStoryboardMaterializeRows,
   checkStoryboardCharacterGate,
   storyboardCharacterGateMessage,
+  checkStoryboardSceneGate,
+  storyboardSceneGateMessage,
   checkStoryboardSchema,
   storyboardSchemaGateMessage,
   storyboardTableShapeIssue,
@@ -26,6 +28,8 @@ import {
   capabilityOf,
   resolveImageModel,
   healModelForRefImages,
+  imageProviderForModel,
+  isH3ImageModel,
   resolveShotSpecForRole,
   normalizeShotDuration,
   parseTotalDurationHint,
@@ -4163,7 +4167,6 @@ function CanvasPageContent({
       }
       const isImage = n.kind === 'image-gen' || n.kind === 'image-edit' || n.kind === 'image-upscale';
       const slot: 'video' | 'image' = isImage ? 'image' : 'video';
-      const engine = String(d.engine ?? (isImage ? 'mlxgen' : 'h3c'));
 
       // 参考绑定 → Provider references(首/尾帧、参考图、参考音频;shot 接续走 path 直链)
       // ⚠️ 这里必须给出**具体类型**而不是 `as never[]`:下面 ref-audio 的抽音轨分支要读改
@@ -4425,9 +4428,18 @@ function CanvasPageContent({
         /* 2026-09-29:Qwen-Image-2.1 的 qwen21.edit 允许「只有参考图、无底图」
            (Provider 侧 qwen21Refs = inputPath + ref-image 参考图,≥1 张即可);
            其它模型(qwen.edit / flux2.edit)CLI 层面必须给 --image-path,维持原拦截。 */
-        const isQwen21 = /qwen.*2\.1/i.test(String(resolvedModel ?? ''));
-        if (!(isQwen21 && hasRefImages)) {
-          toastMsg('图片编辑需要输入图:连一个 shot / 图片节点 / asset,或在检查器填 Asset ID;(Qwen-Image-2.1 指令编辑可只连参考图)');
+        const supportsReferenceOnlyEdit = /qwen.*2\.1/i.test(String(resolvedModel ?? '')) || isH3ImageModel(resolvedModel);
+        if (!(supportsReferenceOnlyEdit && hasRefImages)) {
+          toastMsg('图片编辑需要输入图:连一个 shot / 图片节点 / asset,或在检查器填 Asset ID;(Qwen-Image-2.1 / MiniMax H3 Image 指令编辑可只连参考图)');
+          return;
+        }
+      }
+
+      const engine = isImage ? imageProviderForModel(resolvedModel) : String(d.engine ?? 'h3c');
+      if (engine === 'h3image') {
+        const count = (inputPath ? 1 : 0) + references.filter((r) => r.role === 'ref-image').length;
+        if (count > 16) {
+          toastMsg(`MiniMax H3 Image 的输入图与参考图合计最多 16 张,当前 ${count} 张;请减少连线后重试`);
           return;
         }
       }
@@ -4491,6 +4503,7 @@ function CanvasPageContent({
             guidance: d.guidance,
             negativePrompt: d.negativePrompt,
             seeds: d.seeds,
+            seed: d.seed,
             inputPath,
             maskPath,
             scale: d.scale,
@@ -4680,20 +4693,31 @@ function CanvasPageContent({
         return;
       }
       const schemaWarning = storyboardSchemaGateMessage(schemaIssues, 'warning');
+      const canvasNodesForGate = nodesRef.current.map((n) => ({
+        id: n.id,
+        kind: n.kind,
+        label: n.title,
+        title: n.title,
+        data: (n.data ?? {}) as Record<string, unknown>,
+      }));
       const characterIssues = checkStoryboardCharacterGate({
         head: tb.head,
         rows: tb.rows,
         activeSkillId,
-        canvasNodes: nodesRef.current.map((n) => ({
-          id: n.id,
-          kind: n.kind,
-          label: n.title,
-          title: n.title,
-          data: (n.data ?? {}) as Record<string, unknown>,
-        })),
+        canvasNodes: canvasNodesForGate,
       });
       if (characterIssues.length) {
         toastMsg(storyboardCharacterGateMessage(characterIssues));
+        return;
+      }
+      const sceneIssues = checkStoryboardSceneGate({
+        head: tb.head,
+        rows: tb.rows,
+        activeSkillId,
+        canvasNodes: canvasNodesForGate,
+      });
+      if (sceneIssues.length) {
+        toastMsg(storyboardSceneGateMessage(sceneIssues));
         return;
       }
       /* 已铺行:storyboardRow 优先(边分派清不掉 promptFrom),与 Agent 同口径 */

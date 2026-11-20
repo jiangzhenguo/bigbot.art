@@ -79,6 +79,8 @@ import {
   ensureSampleVoice,
 } from './tts';
 import type { RenderQueue } from './render-queue';
+import { BridgeJobStore } from './bridge-store';
+import { BridgeService } from './bridge';
 import type { AutoContinueController } from './auto-continue';
 import {
   COMPACT_KEEP_LAST,
@@ -119,6 +121,7 @@ import {
   testConnection,
   toChatLlm,
 } from './llm';
+import { listCursorModels } from './cursor-models';
 import type {
   RuntimeProbe,
   RenderRequest,
@@ -227,6 +230,17 @@ export function registerDesktopIpc(ctx: DesktopIpcDeps): Map<string, IpcHandler>
     compactContext,
     tidyCanvas,
   } = ctx;
+  const configureH3Image = (next: AppSettings): void => {
+    const p = registry.get('h3image') as
+      | { configure?: (opts: { modelDir?: string; textEncoderDir?: string; resident?: boolean }) => void }
+      | undefined;
+    p?.configure?.({
+      modelDir: next.h3ImageModelDir,
+      textEncoderDir: next.h3ImageTextEncoderDir,
+      resident: next.h3ImageResident,
+    });
+    queue.invalidateProviderReady('h3image');
+  };
   const captured = new Map<string, IpcHandler>();
   const originalHandle = ipcMain.handle.bind(ipcMain);
   (ipcMain as unknown as { handle: (channel: string, listener: IpcHandler) => void }).handle = (channel, listener) => {
@@ -284,7 +298,18 @@ ipcMain.handle('save-png-asset', (_e, input: { name: string; dataUrl: string; pr
 
 // ---------- IPC:渲染任务(经队列,槽位互斥) ----------
 ipcMain.handle('check-providers', () => registry.checkAll());
-ipcMain.handle('submit-render', (_e, req: RenderRequest) => {
+ipcMain.handle('h3-image-status', async () => {
+  const p = registry.get('h3image');
+  if (p) return p.check();
+  return {
+    provider: 'h3image',
+    installed: false,
+    ready: false,
+    error: 'h3image Provider 未注册',
+  } satisfies import('@bigbotart/shared').ProviderStatus;
+});
+
+const submitRenderRequest = (req: RenderRequest) => {
   const params = req.params as Record<string, unknown>;
   logger.log('info', `submit-render node=${req.nodeId} slot=${req.slot} provider=${req.provider} takeId=${req.takeId ?? '—'} mode=${String(params.mode ?? '?')} tier=${String(params.tier ?? '?')} w=${String(params.width ?? '?')} h=${String(params.height ?? '?')}`);
   // 方案 D:提交前防呆 —— 单值参考端口(first-frame/last-frame/ref-audio/ref-video)多源 + 媒体匹配。
@@ -347,7 +372,21 @@ ipcMain.handle('submit-render', (_e, req: RenderRequest) => {
       .catch((e) => logger.log('warn', `take params 回写失败(不影响渲染): ${(e as Error).message}`));
   }
   return queue.submit(req);
-});
+};
+ipcMain.handle('submit-render', (_e, req: RenderRequest) => submitRenderRequest(req));
+
+/* ---------- 外部直调任务（DSH / CLI） ----------
+   与画布队列共用上面的 submitRenderRequest，因此参考组合、媒体类型与加速包校验只有一份。 */
+const bridgeStore = new BridgeJobStore(undefined, logger);
+bridgeStore.onChange = (job) => publish('bridge-changed', job);
+const bridge = new BridgeService({ store: bridgeStore, queue, assets, settings, logger, submitRender: submitRenderRequest });
+ipcMain.handle('bridge-submit', (_e, req: import('@bigbotart/shared').BridgeJobRequest) => bridge.submit(req));
+ipcMain.handle('bridge-status', (_e, jobId: string) => bridge.status(jobId));
+ipcMain.handle('bridge-list', (_e, filter?: import('@bigbotart/shared').BridgeListFilter) => bridge.list(filter));
+ipcMain.handle('bridge-cancel', (_e, jobId: string) => bridge.cancel(jobId));
+ipcMain.handle('bridge-retry', (_e, jobId: string) => bridge.retry(jobId));
+ipcMain.handle('bridge-delete', (_e, jobId: string) => bridge.delete(jobId));
+ipcMain.handle('bridge-upload', (_e, input: import('@bigbotart/shared').BridgeUploadRequest) => bridge.upload(input));
 
 // ---------- IPC:调试日志 ----------
 ipcMain.handle('debug-logs', () => logger.list());
@@ -860,6 +899,12 @@ ipcMain.handle('set-settings', (_e, patch: Partial<import('@bigbotart/shared').A
     applyThemeSource(normalizeTheme(next.theme));
     syncWindowBackground(getWin());
   }
+  if (
+    patch &&
+    ('h3ImageModelDir' in patch || 'h3ImageTextEncoderDir' in patch || 'h3ImageResident' in patch)
+  ) {
+    configureH3Image(next);
+  }
   if (patch && 'remoteAccess' in patch) onRemoteSettings?.(next);
   return next;
 });
@@ -949,6 +994,7 @@ ipcMain.handle('llm-test-connection', (_e, input: { baseUrl: string; apiKey?: st
   testConnection(input));
 ipcMain.handle('llm-list-remote-models', (_e, input: { baseUrl: string; apiKey?: string; providerId?: string }) =>
   listRemoteModels(input));
+ipcMain.handle('llm-list-cursor-models', () => listCursorModels());
 ipcMain.handle('credential-set', async (_e, providerId: string, apiKey: string) => {
   const res = await credentialSet(providerId, apiKey);
   if (res.ok) {

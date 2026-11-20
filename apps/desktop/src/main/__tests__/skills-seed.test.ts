@@ -255,14 +255,16 @@ describe('SkillStore 内置技能正文升级', () => {
     expect(ins).toContain('禁止 `label: "first-frame"` / `label: "last-frame"`');
     // ③ ref-audio 必须与至少一条 ref-image 同时存在
     expect(ins).toContain('连了 `ref-audio` 的 shot 必须同时有 `ref-image`');
-    // ④ 分镜表必须带「衔接」「角色」两列,否则铺节点会落成 first-frame
-    expect(ins).toContain('分镜表必须带「衔接」与「角色」两列');
+    // ④ 分镜表必须带「衔接」「角色」「场景」列,否则同场多镜挂不上场景卡
+    expect(ins).toContain('分镜表必须带「衔接」「角色」「场景」列');
     // ⑤ 历史出厂版必须在白名单里,否则「没编辑过的老用户」升不上来
     expect(M.isLegacyBuiltinFingerprint('fnv1a-1ee6cb65-9081')).toBe(true);
     expect(M.isLegacyBuiltinFingerprint('fnv1a-16230625-7829')).toBe(true);
-    // ⑥ 当前正文已经换成新指纹(不再是 9081 字那一版)
+    expect(M.isLegacyBuiltinFingerprint('fnv1a-f738432c-11119')).toBe(true);
+    // ⑥ 当前正文已经换成新指纹(不再是历史出厂版)
     expect(M.fingerprintText(ins)).not.toBe('fnv1a-1ee6cb65-9081');
     expect(M.fingerprintText(ins)).not.toBe('fnv1a-16230625-7829');
+    expect(M.fingerprintText(ins)).not.toBe('fnv1a-f738432c-11119');
   });
 
   it('music-video-subtitle 老库(无 fingerprint)持有 9081 字版正文 → 安全升级为新正文', () => {

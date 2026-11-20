@@ -352,8 +352,10 @@ function descMentionsCard(desc: string, card: MaterializeCard): boolean {
 
 /**
  * 按行选出本镜该连的卡。
- * - 表头有「角色」列:只连列里点名的角色;场景卡仍可按画面描述命中。
- * - 无「角色」列(旧表):按画面描述命中;一个都没命中时回退全部(兼容模糊行)。
+ * - 表头有「角色」列:只连列里点名的角色卡。
+ * - 表头有「场景」列:优先按列点名挂场景卡;列空时仍可按画面描述命中(兼容旧写法)。
+ * - 「角色」列里点名场景卡名仍认(旧表把场景写进角色列的兼容)。
+ * - 无角色/场景列(更旧表):按画面描述命中;一个都没命中时回退全部。
  */
 export function selectCardsForRow(
   row: string[] | undefined,
@@ -362,16 +364,25 @@ export function selectCardsForRow(
 ): MaterializeCard[] {
   if (!allCards.length) return [];
   const hasRoleCol = head.indexOf('角色') >= 0;
+  const hasSceneCol = head.indexOf('场景') >= 0;
   const desc = rowCell(row, head, '画面描述');
-  if (hasRoleCol) {
-    const tokens = parseRoleTokens(rowCell(row, head, '角色'));
+  if (hasRoleCol || hasSceneCol) {
+    const roleTokens = hasRoleCol ? parseRoleTokens(rowCell(row, head, '角色')) : [];
+    const sceneTokens = hasSceneCol ? parseRoleTokens(rowCell(row, head, '场景')) : [];
     const out: MaterializeCard[] = [];
     for (const c of allCards) {
       if (c.kind === 'character') {
-        if (tokens.some((t) => cardMatchesToken(c.name, t))) out.push(c);
-      } else if (tokens.some((t) => cardMatchesToken(c.name, t)) || descMentionsCard(desc, c)) {
-        out.push(c);
+        if (roleTokens.some((t) => cardMatchesToken(c.name, t))) out.push(c);
+        continue;
       }
+      const namedInScene = sceneTokens.some((t) => cardMatchesToken(c.name, t));
+      const namedInRole = roleTokens.some((t) => cardMatchesToken(c.name, t));
+      if (namedInScene || namedInRole) {
+        out.push(c);
+        continue;
+      }
+      /* 场景列缺席或本行未填时,保留「画面描述命中场景卡」的旧兜底 */
+      if (sceneTokens.length === 0 && descMentionsCard(desc, c)) out.push(c);
     }
     return out;
   }
