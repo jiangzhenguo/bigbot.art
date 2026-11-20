@@ -19,6 +19,8 @@ export const STORYBOARD_CORE_HEAD = [
   '提示词(可选)',
   '衔接',
   '角色',
+  /** 2026-11:与角色列拆开;跨镜复用空间必须点名场景卡,否则场景一致性门拒绝铺节点 */
+  '场景',
 ] as const;
 
 /**
@@ -42,7 +44,7 @@ export const STORYBOARD_EXTENDED_HEAD = [
   '段',
 ] as const;
 
-/** 新建分镜表的完整默认列(核心 10 + 扩展 13)。 */
+/** 新建分镜表的完整默认列(核心 11 + 扩展 13)。 */
 export const STORYBOARD_HEAD = [...STORYBOARD_CORE_HEAD, ...STORYBOARD_EXTENDED_HEAD] as const;
 
 /** 新分镜表节点的默认 markdown(表头 + 一行占位) */
@@ -52,7 +54,7 @@ export function defaultStoryboardMarkdown(): string {
   return [
     '# 新分镜',
     '',
-    '说明:一行 = 一个分镜;可在检查器表格视图编辑,或点「从分镜表生成节点」铺出镜头。「角色」列写本镜出场的角色卡/场景卡名(逗号分隔)。摄影、声音与站位扩展列均可选填。',
+    '说明:一行 = 一个分镜;可在检查器表格视图编辑,或点「从分镜表生成节点」铺出镜头。「角色」列写本镜出场的角色卡短名;「场景」列写本镜复用的场景卡短名(跨镜同场必填)。摄影、声音与站位扩展列均可选填。',
     '',
     tableToGfm([...STORYBOARD_HEAD], [row]),
   ].join('\n');
@@ -144,6 +146,7 @@ const HEAD_DEFAULT_IDX: Record<string, number> = {
   '提示词(可选)': 7,
   衔接: 8,
   角色: 9,
+  /* 场景故意不进默认下标:旧表无此列时必须返回空,不能误读到扩展列 */
 };
 
 export function colIndex(head: string[], name: string): number {

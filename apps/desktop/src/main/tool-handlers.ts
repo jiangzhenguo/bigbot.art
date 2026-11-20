@@ -24,6 +24,8 @@ import {
   planStoryboardMaterializeRows,
   checkStoryboardCharacterGate,
   storyboardCharacterGateMessage,
+  checkStoryboardSceneGate,
+  storyboardSceneGateMessage,
   checkStoryboardSchema,
   storyboardSchemaGateMessage,
   storyboardTableShapeIssue,
@@ -1005,13 +1007,21 @@ export class ToolHandlers {
         const cur = this.store.loadProjectCanvases(ctx.projectId).canvases.find((c) => c.id === ctx.canvasId);
         if (!cur) return { ok: false, result: '画布不存在' };
         if (autoMaterialize) {
-          const issues = checkStoryboardCharacterGate({
+          const skillId = this.memory.getActiveSkillId?.(ctx.projectId, ctx.canvasId);
+          const characterIssues = checkStoryboardCharacterGate({
             head: plannedRows.head,
             rows: plannedRows.rows,
             canvasNodes: cur.nodes,
-            activeSkillId: this.memory.getActiveSkillId?.(ctx.projectId, ctx.canvasId),
+            activeSkillId: skillId,
           });
-          if (issues.length) return { ok: false, result: storyboardCharacterGateMessage(issues) };
+          if (characterIssues.length) return { ok: false, result: storyboardCharacterGateMessage(characterIssues) };
+          const sceneIssues = checkStoryboardSceneGate({
+            head: plannedRows.head,
+            rows: plannedRows.rows,
+            canvasNodes: cur.nodes,
+            activeSkillId: skillId,
+          });
+          if (sceneIssues.length) return { ok: false, result: storyboardSceneGateMessage(sceneIssues) };
         }
         this.placePlannedStoryboard(cur.nodes, sb, res.images, res.shots);
         cur.nodes.push(sb);
@@ -1096,13 +1106,21 @@ export class ToolHandlers {
       const schemaError = storyboardSchemaGateMessage(schemaIssues);
       if (schemaError) return { ok: false, result: schemaError };
       const schemaWarning = storyboardSchemaGateMessage(schemaIssues, 'warning');
+      const skillId = this.memory.getActiveSkillId?.(ctx.projectId, ctx.canvasId);
       const characterIssues = checkStoryboardCharacterGate({
         head: tb.head,
         rows: tb.rows,
         canvasNodes: cur.nodes,
-        activeSkillId: this.memory.getActiveSkillId?.(ctx.projectId, ctx.canvasId),
+        activeSkillId: skillId,
       });
       if (characterIssues.length) return { ok: false, result: storyboardCharacterGateMessage(characterIssues) };
+      const sceneIssues = checkStoryboardSceneGate({
+        head: tb.head,
+        rows: tb.rows,
+        canvasNodes: cur.nodes,
+        activeSkillId: skillId,
+      });
+      if (sceneIssues.length) return { ok: false, result: storyboardSceneGateMessage(sceneIssues) };
       // 已铺行:storyboardRow 优先(边分派清不掉),否则 promptFrom。与渲染层同口径
       /* 段内多切:一个 shot 覆盖多行,要把 rows 全部记进来 —— 只记首行的话,
          重新铺时其余切会被当成「未铺的新行」再铺一遍(同一段生成两条视频)。 */
@@ -1281,7 +1299,7 @@ export class ToolHandlers {
         ok: true,
         result:
           `已从分镜表铺出 ${summarizeMaterializeSegments(segments)}(共 ${created + imgs} 节点)· 未触发运行 · ` +
-          `「衔接=硬切」按「角色」列挂卡;需配图=是才建静帧。「接尾帧」接上一镜尾帧。改表后需「重新同步」` +
+          `「衔接=硬切」按「角色」「场景」列挂卡;需配图=是才建静帧。「接尾帧」接上一镜尾帧。改表后需「重新同步」` +
           `${schemaWarning ? `\n${schemaWarning}` : ''}`,
       };
     },
@@ -1777,7 +1795,8 @@ export class ToolHandlers {
         result:
           `${okCount} 条成功${failures.length ? `,${failures.length} 条失败` : ''}` +
           (summaries.length ? `:\n${summaries.join('\n')}` : '') +
-          (failures.length ? `\n失败明细:\n${failures.map((f) => `- ${f}`).join('\n')}\n成功的镜头提示词已写回,不要重复生成。` : ''),
+          (failures.length ? `\n失败明细:\n${failures.map((f) => `- ${f}`).join('\n')}` : '') +
+          (okCount > 0 && failures.length > 0 ? '\n成功的镜头提示词已写回,不要重复生成。' : ''),
       };
     },
     'canvas.delete_node': async (a, ctx) => {
@@ -2192,6 +2211,15 @@ export class ToolHandlers {
         }
         delete submitParams.__modelHealNote;
         delete submitParams.__modelHealedFrom;
+      }
+      if (isImage && imageProviderForModel(String(submitParams.model ?? '')) === 'h3image') {
+        const count = (submitParams.inputPath ? 1 : 0) + references.filter((r) => r.role === 'ref-image').length;
+        if (count > 16) {
+          return {
+            ok: false,
+            result: `「${node.label || nodeId}」的输入图与 ref-image 合计 ${count} 张,超过 MiniMax H3 Image 的 16 张上限;请 canvas.disconnect 减少参考边后再提交。`,
+          };
+        }
       }
       /* 🚀 模型包(加速/风格)解析(2026-10-09 事故修复)。
        *

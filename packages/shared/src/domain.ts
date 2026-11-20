@@ -1270,6 +1270,12 @@ export interface AppSettings {
   theme?: ThemePref;
   /** h3 视频生成:SSD 流式读权重(--ssd-streaming)。省 RAM(峰值≈6GB)但慢约 30%;64GB+ 默认关更快 */
   ssdStreaming?: boolean;
+  /** MiniMax-H3-Image 图像模型目录(h3 --image -d)。与视频模型目录独立。 */
+  h3ImageModelDir?: string;
+  /** 图像模式共享 Qwen3-VL 文本编码器目录(--text-encoder-dir),通常指向 MiniMax-H3/FL2VA/text_encoder。 */
+  h3ImageTextEncoderDir?: string;
+  /** true 传 --image-resident 常驻 62GiB DiT;缺省 false = 引擎默认 SSD streaming。 */
+  h3ImageResident?: boolean;
   lmStudioModel?: string;
   /** 默认档位:时间线/生成默认 tier */
   defaultTier?: QualityTier;

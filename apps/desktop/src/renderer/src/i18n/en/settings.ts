@@ -101,6 +101,31 @@ export default {
   保存失败: 'Save failed',
   '请先「测试连接」并在下方选择模型': 'Please "Test Connection" first, then select a model below',
 
+  /* ---- LLM 来源:Cursor CLI ---- */
+  '使用本机 cursor-agent 登录态 · 无需 API Key · 只读 CLI + BigBotArt 画布工具':
+    'Uses the local cursor-agent login · no API key · read-only CLI plus BigBotArt canvas tools',
+  '选择 Cursor CLI 模型': 'Select a Cursor CLI model',
+  '正在读取本机模型…': 'Reading models on this machine…',
+  '读取模型列表失败': 'Failed to read the model list',
+  重新读取: 'Reload',
+  'Cursor CLI 模型 id': 'Cursor CLI model id',
+  '列表读不到时，可直接填写模型 id': 'If the list cannot be read, type a model id',
+  '搜索模型名或 id': 'Search by name or id',
+  '没有匹配的模型': 'No matching models',
+  '已匹配 {n} 个': '{n} matches',
+  思考强度: 'Thinking effort',
+  速度: 'Speed',
+  标准: 'Standard',
+  快速: 'Fast',
+  无: 'None',
+  极低: 'Minimal',
+  低: 'Low',
+  中: 'Medium',
+  默认: 'Default',
+  高: 'High',
+  超高: 'Extra high',
+  最高: 'Max',
+
   /* ---- LLM 来源:云端 Provider ---- */
   '云端 Provider（可选增强）': 'Cloud Providers (optional enhancement)',
   '按供应商管理凭据与模型 · 均为 OpenAI 兼容协议 · 凭据仅存本机钥匙串':

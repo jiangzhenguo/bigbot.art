@@ -5,10 +5,10 @@ import { describe, expect, it } from 'vitest';
 import { API_CATALOG, EVENT_CATALOG, RPC_CATALOG } from '../api-catalog.js';
 
 describe('API 目录', () => {
-  it('142 个 RPC + 8 个事件,名字不重复', () => {
-    expect(RPC_CATALOG).toHaveLength(142);
+  it('144 个 RPC + 8 个事件,名字不重复', () => {
+    expect(RPC_CATALOG).toHaveLength(144);
     expect(EVENT_CATALOG).toHaveLength(8);
-    expect(API_CATALOG).toHaveLength(150);
+    expect(API_CATALOG).toHaveLength(152);
     const names = API_CATALOG.map((e) => e.name);
     expect(new Set(names).size).toBe(names.length);
   });

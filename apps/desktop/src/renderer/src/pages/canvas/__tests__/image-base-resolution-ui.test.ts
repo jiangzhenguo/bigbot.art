@@ -8,11 +8,16 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { AspectPresets } from '../inspector/image-ui.js';
+import { AspectPresets, H3_IMAGE_EXTRA_RESOLUTIONS } from '../inspector/image-ui.js';
 
-function render(width: number, height: number): string {
+function render(width: number, height: number, h3Image = false): string {
   return renderToStaticMarkup(
-    React.createElement(AspectPresets, { width, height, onChange: () => undefined }),
+    React.createElement(AspectPresets, {
+      width,
+      height,
+      onChange: () => undefined,
+      extraResolutions: h3Image ? H3_IMAGE_EXTRA_RESOLUTIONS : undefined,
+    }),
   );
 }
 
@@ -26,6 +31,7 @@ describe('AspectPresets · 基础分辨率档位', () => {
     expect(html).toContain('1024×576');
     expect(html).toContain('1536×864');
     expect(html).toContain('2048×1152');
+    expect(html).not.toContain('base-resolution-4k');
   });
 
   it('当前尺寸命中某档时该 chip 高亮,其余不高亮', () => {
@@ -50,5 +56,14 @@ describe('AspectPresets · 基础分辨率档位', () => {
     const html = render(1024, 1024);
     expect(html).toContain('长边像素');
     expect(html).toContain('等比缩放');
+  });
+
+  it('H3 Image 追加 4K 档:16:9 预览 4096×2304,当前 4K 尺寸正确高亮', () => {
+    const html = render(4096, 2304, true);
+    expect(html).toContain('data-od-id="base-resolution-4k"');
+    expect(html).toContain('4096×2304');
+    expect(html).toContain('1K / 1.5K / 2K / 4K');
+    const i = html.indexOf('data-od-id="base-resolution-4k"');
+    expect(html.slice(Math.max(0, i - 120), i)).toContain('chip on');
   });
 });

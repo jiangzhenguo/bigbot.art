@@ -106,7 +106,7 @@ export function GenStatePanel(p: GenStateProps) {
           <span className="right">{pct}%</span>
         </div>
         <div className="pbar"><i style={{ width: `${Math.max(2, pct)}%` }} /></div>
-        <div className="gs-sub">mlxgen 本地推理中 · 完成前表单锁定,避免状态错乱。</div>
+        <div className="gs-sub">{st.job?.provider === 'h3image' ? 'h3.c 图像推理中' : st.job?.provider === 'h3c' ? 'h3.c 视频推理中' : 'mlxgen 本地推理中'} · 完成前表单锁定,避免状态错乱。</div>
         <div className="gs-acts">
           <span className="grow"></span>
           <button className="btn btn-s btn-sm" type="button" onClick={() => toastMsg('完整日志见主进程日志面板')}>查看日志</button>

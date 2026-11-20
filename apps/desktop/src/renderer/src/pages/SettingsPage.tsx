@@ -9,6 +9,7 @@ import type {
   LocalModelInfo,
   LocalRuntimeModels,
   LocalLoraInstallInput,
+  ProviderStatus,
   RuntimeProbe,
   ThemePref,
 } from '@bigbotart/shared';
@@ -20,6 +21,7 @@ import { setAccelDefaultCache } from './canvas/tool-models-store';
 import { useColorScheme } from '../hooks/useColorScheme';
 import { useI18n, useT } from '../i18n';
 import { isDesktopShell } from '../api/shell';
+import { CursorModelList } from './settings/CursorModelList';
 import { RemoteAccessSection } from './settings/RemoteAccessSection';
 import { CosyVoiceSettings } from '../components/CosyVoiceSettings';
 
@@ -183,11 +185,16 @@ function LmPopover(props: {
       });
     };
     place();
+    const onScroll = (e: Event): void => {
+      const target = e.target as Node | null;
+      if (target && popRef.current?.contains(target)) return;
+      onClose();
+    };
     window.addEventListener('resize', place);
-    window.addEventListener('scroll', onClose, true); // 面板滚动即关闭
+    window.addEventListener('scroll', onScroll, true); // 面板滚动即关闭;列表自己滚不关
     return () => {
       window.removeEventListener('resize', place);
-      window.removeEventListener('scroll', onClose, true);
+      window.removeEventListener('scroll', onScroll, true);
     };
   }, [anchor, onClose]);
 
@@ -213,30 +220,33 @@ function LmPopover(props: {
   return createPortal(
     <div ref={popRef} className="lm-pop" role="listbox" style={pos ?? undefined}>
       <div className="lm-phead">{title}</div>
-      {items.map((it) => (
-        <button
-          key={it.id}
-          className="lm-item"
-          role="option"
-          aria-selected={!!it.selected}
-          onClick={() => {
-            onSelect(it.id);
-            onClose();
-          }}
-        >
-          <span className="ck">{it.selected ? '✓' : ''}</span>
-          <span className="grow mono">{it.label}</span>
-          {(it.sizeBytes != null || it.vramGb != null || it.needsDownload || it.note) && (
-            <span className="sz">
-              {it.sizeBytes != null ? `${(it.sizeBytes / 1e9).toFixed(1)} GB · ` : ''}
-              {t('显存 ≈ {v} GB', { v: it.vramGb ?? '—' })}
-              {it.note ? ` · ${it.note}` : ''}
-              {it.needsDownload ? t(' · 需下载') : ''}
-            </span>
-          )}
-          {markLoaded && it.selected && <span className="ld">{t('已加载')}</span>}
-        </button>
-      ))}
+      <div className="lm-plist">
+        {items.length === 0 && <div className="lm-empty">{t('没有匹配的模型')}</div>}
+        {items.map((it) => (
+          <button
+            key={it.id}
+            className="lm-item"
+            role="option"
+            aria-selected={!!it.selected}
+            onClick={() => {
+              onSelect(it.id);
+              onClose();
+            }}
+          >
+            <span className="ck">{it.selected ? '✓' : ''}</span>
+            <span className="grow mono">{it.label}</span>
+            {(it.sizeBytes != null || it.vramGb != null || it.needsDownload || it.note) && (
+              <span className="sz">
+                {it.sizeBytes != null ? `${(it.sizeBytes / 1e9).toFixed(1)} GB · ` : ''}
+                {t('显存 ≈ {v} GB', { v: it.vramGb ?? '—' })}
+                {it.note ? ` · ${it.note}` : ''}
+                {it.needsDownload ? t(' · 需下载') : ''}
+              </span>
+            )}
+            {markLoaded && it.selected && <span className="ld">{t('已加载')}</span>}
+          </button>
+        ))}
+      </div>
     </div>,
     document.body,
   );
@@ -307,11 +317,14 @@ export default function SettingsPage({ onNavigate, onBack, backLabel }: Settings
     pimlx: { info: null, loading: null, loadError: null, hint: null },
   });
 
-  /* ---- lm-select 弹层(3 个本地来源 + compat 模型选择共用) ---- */
+  /* ---- lm-select 弹层(本地来源 + compat 共用) ---- */
   const [lmPop, setLmPop] = useState<{ kind: LocalKind | 'compat'; anchor: HTMLElement } | null>(null);
 
-  /* ---- Cursor CLI(本机登录态,可选模型) ---- */
+  /* ---- Cursor CLI(本机登录态;模型从 cursor-agent --list-models 选) ---- */
   const [cursorModel, setCursorModel] = useState('');
+  const [cursorModels, setCursorModels] = useState<{ id: string; label: string }[]>([]);
+  const [cursorModelsState, setCursorModelsState] = useState<'idle' | 'loading' | 'ok' | 'err'>('loading');
+  const [cursorModelsError, setCursorModelsError] = useState<string | null>(null);
 
   /* ---- OpenAI 兼容端点(测试连接 → 模型选择 → API Key 存钥匙串) ---- */
   const [compatUrl, setCompatUrl] = useState('');
@@ -370,6 +383,13 @@ export default function SettingsPage({ onNavigate, onBack, backLabel }: Settings
   const [renderReal, setRenderReal] = useState(false);
   /** h3 视频生成:SSD 流式读权重(--ssd-streaming),全局开关,默认关 */
   const [ssdStreaming, setSsdStreaming] = useState(false);
+  /** h3 图像模式:独立双目录 + resident;与视频 ssdStreaming 开关无关。 */
+  const [h3ImageModelDir, setH3ImageModelDir] = useState('/Users/jiangzhenguo/ai/h3/MiniMax-H3-Image');
+  const [h3ImageTextEncoderDir, setH3ImageTextEncoderDir] = useState('/Users/jiangzhenguo/ai/h3/MiniMax-H3/FL2VA/text_encoder');
+  const [h3ImageResident, setH3ImageResident] = useState(false);
+  const [h3ImageProbe, setH3ImageProbe] = useState<ProviderStatus | null>(null);
+  const [h3ImageDetecting, setH3ImageDetecting] = useState(false);
+  const [h3ImageHint, setH3ImageHint] = useState<string | null>(null);
 
   /* ---- 开关 ---- */
   const [sw, setSw] = useState<Record<string, boolean>>({
@@ -557,10 +577,40 @@ export default function SettingsPage({ onNavigate, onBack, backLabel }: Settings
       .catch(() => setLlmSource(src));
   };
 
-  /** Cursor CLI 模型名:仅在当前选中时持久化,留空使用 Cursor 默认模型 */
+  /** Cursor CLI 模型名:留空或 auto 使用 Cursor 默认模型。选中即切到来源。 */
+  const selectCursorModel = (id: string): void => {
+    const model = !id || id === 'auto' ? '' : id.trim();
+    setCursorModel(model);
+    setLlm('cursor-cli');
+    persistKind({ kind: 'cursor-cli', model: model || undefined });
+  };
+
+  /** 列表读不到时的手填兜底:仅在当前已是 Cursor CLI 时写回。 */
   const persistCursorModel = (): void => {
     if (llm !== 'cursor-cli') return;
-    persistKind({ kind: 'cursor-cli', model: cursorModel.trim() || undefined });
+    const model = cursorModel.trim();
+    persistKind({ kind: 'cursor-cli', model: !model || model === 'auto' ? undefined : model });
+  };
+
+  const loadCursorModels = (): void => {
+    setCursorModelsState('loading');
+    setCursorModelsError(null);
+    void window.bigbotart
+      .llmListCursorModels()
+      .then((r) => {
+        if (r.ok && r.models.length > 0) {
+          setCursorModels(r.models);
+          setCursorModelsState('ok');
+          setCursorModelsError(null);
+          return;
+        }
+        setCursorModelsState('err');
+        setCursorModelsError(r.error || t('读取模型列表失败'));
+      })
+      .catch((e) => {
+        setCursorModelsState('err');
+        setCursorModelsError(e instanceof Error ? e.message : String(e));
+      });
   };
 
   /** radio 直接点击:有已加载/已配置模型才持久化,否则仅选中并提示先配置 */
@@ -595,9 +645,11 @@ export default function SettingsPage({ onNavigate, onBack, backLabel }: Settings
         }
         return;
       }
-      case 'cursor-cli':
-        persistKind({ kind: 'cursor-cli', model: cursorModel.trim() || undefined });
+      case 'cursor-cli': {
+        const model = cursorModel.trim();
+        persistKind({ kind: 'cursor-cli', model: !model || model === 'auto' ? undefined : model });
         return;
+      }
       case 'openai-compat':
         if (compatModel) {
           persistKind({ kind: 'openai-compatible', baseUrl: compatUrl.trim() || COMPAT_DEFAULT_URL, model: compatModel });
@@ -918,6 +970,9 @@ export default function SettingsPage({ onNavigate, onBack, backLabel }: Settings
         if (!alive) return;
         setRenderReal(s.renderMode === 'real');
         setSsdStreaming(s.ssdStreaming === true);
+        if (s.h3ImageModelDir) setH3ImageModelDir(s.h3ImageModelDir);
+        if (s.h3ImageTextEncoderDir) setH3ImageTextEncoderDir(s.h3ImageTextEncoderDir);
+        setH3ImageResident(s.h3ImageResident === true);
         setAppearance(
           s.theme === 'light' || s.theme === 'dark' || s.theme === 'system' ? s.theme : 'system',
         );
@@ -943,6 +998,13 @@ export default function SettingsPage({ onNavigate, onBack, backLabel }: Settings
     return () => {
       alive = false;
     };
+  }, []);
+
+  /* 进入设置页即读本机 Cursor 模型,列表不用等用户先点开 */
+  useEffect(() => {
+    loadCursorModels();
+    // loadCursorModels 每次渲染都是新函数,这里只在挂载时拉一次;失败后由「重新读取」再调
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   /* ---- 挂载时并行探测三个本地运行时(llmLocalModels) ---- */
@@ -1008,6 +1070,33 @@ export default function SettingsPage({ onNavigate, onBack, backLabel }: Settings
       setSsdStreaming(!next);
     }
   };
+
+  const probeH3Image = async (): Promise<void> => {
+    if (h3ImageDetecting) return;
+    setH3ImageDetecting(true);
+    try {
+      setH3ImageProbe(await window.bigbotart.h3ImageStatus());
+    } catch (e) {
+      setH3ImageHint(e instanceof Error ? e.message : String(e));
+    } finally {
+      setH3ImageDetecting(false);
+    }
+  };
+
+  const saveH3Image = (patch: Partial<AppSettings>, onError?: () => void): void => {
+    setH3ImageHint(null);
+    void window.bigbotart
+      .setSettings(patch)
+      .then(() => probeH3Image())
+      .catch((e) => {
+        onError?.();
+        setH3ImageHint(`保存失败:${e instanceof Error ? e.message : String(e)}`);
+      });
+  };
+
+  useEffect(() => {
+    void window.bigbotart.h3ImageStatus().then(setH3ImageProbe).catch(() => {});
+  }, []);
 
   /* ---- 引擎探测(真实接线 window.bigbotart.probeRuntimes) ---- */
   const [probes, setProbes] = useState<RuntimeProbe[]>([]);
@@ -1761,22 +1850,17 @@ export default function SettingsPage({ onNavigate, onBack, backLabel }: Settings
                 <div className="grow">
                   <b>{t('Cursor CLI')}</b>
                   <div className="sub">{t('使用本机 cursor-agent 登录态 · 无需 API Key · 只读 CLI + BigBotArt 画布工具')}</div>
-                  <div className="row g8" style={{ marginTop: 9 }}>
-                    <span className="input-w mono">
-                      <input
-                        aria-label={t('Cursor CLI 模型名（可选）')}
-                        placeholder={t('模型名（可选，留空使用 Cursor 默认模型）')}
-                        value={cursorModel}
-                        onChange={(e) => setCursorModel(e.target.value)}
-                        onBlur={persistCursorModel}
-                        onKeyDown={(e) => {
-                          if (e.key !== 'Enter') return;
-                          e.preventDefault();
-                          persistCursorModel();
-                        }}
-                      />
-                    </span>
-                  </div>
+                  <CursorModelList
+                    models={cursorModels}
+                    state={cursorModelsState}
+                    error={cursorModelsError}
+                    selectedId={cursorModel}
+                    onSelect={selectCursorModel}
+                    onRetry={loadCursorModels}
+                    manualValue={cursorModel}
+                    onManualChange={setCursorModel}
+                    onManualCommit={persistCursorModel}
+                  />
                 </div>
               </div>
 
@@ -1932,7 +2016,7 @@ export default function SettingsPage({ onNavigate, onBack, backLabel }: Settings
               {lmPop && (
                 <LmPopover
                   anchor={lmPop.anchor}
-                  title={t('选择要加载的本地模型')}
+                  title={lmPop.kind === 'compat' ? t('选择要使用的模型') : t('选择要加载的本地模型')}
                   markLoaded={lmPop.kind !== 'compat'}
                   items={lmPopItems(lmPop.kind)}
                   onSelect={(id) => {
@@ -2163,6 +2247,57 @@ export default function SettingsPage({ onNavigate, onBack, backLabel }: Settings
                 <button className="btn btn-s btn-sm" data-detect="" onClick={probe} disabled={detecting}>
                   {detecting ? <span className="spin" /> : h3.text}
                 </button>
+              </div>
+              <div className="srow" style={{ alignItems: 'flex-start' }} data-od-id="settings-h3-image">
+                <div className="grow">
+                  <b>{t('MiniMax H3 Image（h3.c 图像引擎）')}</b>
+                  <div className="sub">{t('文生图 / 指令与多参考编辑 · 固定 6 步 · 最多 16 张参考图 · 默认 SSD 流式读权重')}</div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 10 }}>
+                    <label>
+                      <div className="sub">{t('图像模型目录（--image -d）')}</div>
+                      <input
+                        className="f-in full mono"
+                        data-od-id="h3-image-model-dir"
+                        value={h3ImageModelDir}
+                        onChange={(e) => setH3ImageModelDir(e.target.value)}
+                        onBlur={() => saveH3Image({ h3ImageModelDir: h3ImageModelDir.trim() })}
+                        onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+                      />
+                    </label>
+                    <label>
+                      <div className="sub">{t('共享文本编码器目录（--text-encoder-dir）')}</div>
+                      <input
+                        className="f-in full mono"
+                        data-od-id="h3-image-text-encoder-dir"
+                        value={h3ImageTextEncoderDir}
+                        onChange={(e) => setH3ImageTextEncoderDir(e.target.value)}
+                        onBlur={() => saveH3Image({ h3ImageTextEncoderDir: h3ImageTextEncoderDir.trim() })}
+                        onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+                      />
+                    </label>
+                  </div>
+                  {h3ImageProbe?.error || h3ImageHint ? <div className="f-hint f-hint-bad" style={{ marginTop: 8 }}>{h3ImageHint ?? h3ImageProbe?.error}</div> : null}
+                  {h3ImageProbe?.ready ? <div className="f-hint" style={{ marginTop: 8 }}>{h3ImageProbe.detail}</div> : null}
+                </div>
+                <span className={`chip${h3ImageProbe?.ready ? ' on' : ''}`}>{h3ImageProbe?.ready ? t('已就绪') : t('待配置')}</span>
+                <button className="btn btn-s btn-sm" onClick={() => void probeH3Image()} disabled={h3ImageDetecting}>
+                  {h3ImageDetecting ? <span className="spin" /> : t('检测')}
+                </button>
+              </div>
+              <div className="srow" data-od-id="settings-h3-image-resident">
+                <div className="grow">
+                  <b>{t('图像 DiT 常驻内存（--image-resident）')}</b>
+                  <div className="sub">{t('默认关闭 = SSD 流式加载；常驻需约 64 GiB 可用统一内存，64GB 机器不建议开启')}</div>
+                </div>
+                <span
+                  className={`sw${h3ImageResident ? ' on' : ''}`}
+                  data-sw=""
+                  onClick={() => {
+                    const next = !h3ImageResident;
+                    setH3ImageResident(next);
+                    saveH3Image({ h3ImageResident: next }, () => setH3ImageResident(!next));
+                  }}
+                />
               </div>
               <div className="srow">
                 <div className="grow">

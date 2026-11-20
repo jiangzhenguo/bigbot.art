@@ -6,7 +6,7 @@ import type { Context } from '@earendil-works/pi-ai';
 const spawnMock = vi.hoisted(() => vi.fn());
 vi.mock('node:child_process', () => ({ spawn: spawnMock }));
 
-const { completeCursorCli } = await import('../cursor-cli.js');
+const { completeCursorCli, completeCursorCliText } = await import('../cursor-cli.js');
 
 function context(): Context {
   return {
@@ -78,5 +78,45 @@ describe('Cursor CLI 进程桥', () => {
     child.stderr.end('Error: [unavailable] read ETIMEDOUT');
     child.emit('close', 1);
     await expect(pending).rejects.toThrow('read ETIMEDOUT');
+  });
+
+  it('纯文本写作把 system/user 原样交给 CLI,不套工具协议', async () => {
+    const child = new EventEmitter() as EventEmitter & {
+      stdout: PassThrough; stderr: PassThrough; stdin: PassThrough; kill: ReturnType<typeof vi.fn>;
+    };
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.stdin = new PassThrough();
+    child.kill = vi.fn();
+    let stdin = '';
+    child.stdin.on('data', (chunk) => { stdin += String(chunk); });
+    spawnMock.mockReturnValue(child);
+
+    const deltas: string[] = [];
+    const pending = completeCursorCliText(
+      { system: '你是写手', user: '写一段镜头提示词', model: 'auto' },
+      { onTextDelta: (delta) => deltas.push(delta) },
+    );
+    const shot = '竖屏影棚，人物从站立走到窗边，柔光，无字幕。'.repeat(2);
+    child.stdout.end([
+      JSON.stringify({
+        type: 'assistant', timestamp_ms: 1,
+        message: { content: [{ type: 'text', text: shot.slice(0, 8) }] },
+      }),
+      JSON.stringify({
+        type: 'assistant', timestamp_ms: 2,
+        message: { content: [{ type: 'text', text: shot }] },
+      }),
+      JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: shot }),
+    ].join('\n') + '\n');
+    child.emit('close', 0);
+
+    await expect(pending).resolves.toBe(shot);
+    expect(deltas.join('')).toBe(shot);
+    expect(stdin).toContain('你是写手');
+    expect(stdin).toContain('写一段镜头提示词');
+    expect(stdin).not.toContain('toolCalls');
+    const args = spawnMock.mock.calls[0]![1] as string[];
+    expect(args).not.toContain('--model');
   });
 });

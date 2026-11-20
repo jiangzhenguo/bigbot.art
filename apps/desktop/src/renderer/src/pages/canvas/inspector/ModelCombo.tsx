@@ -5,6 +5,7 @@
  * - 点击「待下载」徽章直接发起下载;完成后自动选中
  */
 import React, { useEffect, useRef, useState } from 'react';
+import { isH3ImageModel } from '@bigbotart/shared';
 
 export interface ModelItem {
   id: string;
@@ -16,10 +17,15 @@ export interface ModelItem {
   ico: string;
   /** 本地转换/组装包:不就绪时显示「手动构建」,不发起下载 */
   manualOnly?: boolean;
+  /** 缺省 mlxgen;h3image 走独立目录探测,绝不进 mlxgen 下载通道。 */
+  engine?: 'mlxgen' | 'h3image';
+  /** 本地未就绪时的行动标签(如「设置目录」)。 */
+  localLabel?: string;
 }
 
 /** 与 packages/providers capabilities().models 同口径的已知图片模型(大小 = HF 官方清单实测 2026-09) */
 export const IMAGE_MODELS: ModelItem[] = [
+  { id: 'minimax-h3-image', name: 'MiniMax H3 Image', repoId: 'MiniMax/MiniMax-H3-Image', alias: 'minimax-h3-image', desc: '文生图 / 多参考编辑 · 固定 6 步 · ~64 GB', ico: 'H3-I', engine: 'h3image', manualOnly: true, localLabel: '设置目录' },
   { id: 'z-image-turbo', name: 'Z-Image-Turbo', repoId: 'AbstractFramework/z-image-turbo-8bit', desc: '文生图 · ~11 GB', ico: 'Z-T' },
   // 2.1 统一 bf16 全量:文生图 + 参考编辑(1-10 张 / 原生 RGBA)三能力全有。
   // 原 8bit 社区导出无 vision tower、做不了编辑,已移除(2026-09-28)
@@ -39,7 +45,35 @@ export const IMAGE_MODELS: ModelItem[] = [
 ];
 
 export function matchModel(value: string): ModelItem | undefined {
-  return IMAGE_MODELS.find((m) => m.repoId === value || m.alias === value);
+  const raw = String(value ?? '').trim();
+  const base = raw.split(/[\\/]/).filter(Boolean).pop() ?? raw;
+  return IMAGE_MODELS.find(
+    (m) => m.repoId === raw || m.alias === raw || m.id === raw || m.repoId.split('/').pop() === base,
+  );
+}
+
+/** 节点检查器统一的模型就绪探测:H3 看独立 Provider,其它模型仍查 mlxgen 清单。 */
+export function useImageModelReady(model: string): boolean {
+  const [ready, setReady] = useState(true);
+  useEffect(() => {
+    let alive = true;
+    if (isH3ImageModel(model)) {
+      void window.bigbotart.h3ImageStatus().then((st) => {
+        if (alive) setReady(st.ready);
+      }).catch(() => {});
+      return () => { alive = false; };
+    }
+    const repo = matchModel(model)?.repoId;
+    if (!repo) {
+      setReady(true);
+      return () => { alive = false; };
+    }
+    void window.bigbotart.mlxgenModels().then((list) => {
+      if (alive) setReady(!!list.find((m) => m.repoId === repo)?.downloaded);
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [model]);
+  return ready;
 }
 
 export function ModelCombo({
@@ -62,8 +96,11 @@ export function ModelCombo({
   const rootRef = useRef<HTMLDivElement | null>(null);
 
   const refresh = () => {
-    void window.bigbotart.mlxgenModels().then((list) => {
-      setReady(Object.fromEntries(list.map((m) => [m.repoId, m.downloaded])));
+    void Promise.all([window.bigbotart.mlxgenModels(), window.bigbotart.h3ImageStatus()]).then(([list, h3]) => {
+      setReady({
+        ...Object.fromEntries(list.map((m) => [m.repoId, m.downloaded])),
+        'MiniMax/MiniMax-H3-Image': h3.ready,
+      });
     }).catch(() => {});
   };
   useEffect(() => {
@@ -122,7 +159,7 @@ export function ModelCombo({
           ready[cur.repoId] ? (
             <span className="badge ok">已下载</span>
           ) : cur.manualOnly ? (
-            <span className="badge">手动构建</span>
+            <span className="badge">{cur.localLabel ?? '手动构建'}</span>
           ) : curDl?.pct != null && curDl.pct < 100 ? (
             <span className="badge dl">下载中 {curDl.pct}%</span>
           ) : (
@@ -155,7 +192,7 @@ export function ModelCombo({
                 {ready[m.repoId] ? (
                   <span className="badge ok">已下载</span>
                 ) : m.manualOnly ? (
-                  <span className="badge" title="按 mlx-gen 对应模型文档在本地转换或组装">手动构建</span>
+                  <span className="badge" title={m.engine === 'h3image' ? '到设置 → 引擎配置图像模型与文本编码器目录' : '按 mlx-gen 对应模型文档在本地转换或组装'}>{m.localLabel ?? '手动构建'}</span>
                 ) : dl && dl.pct != null && dl.pct < 100 ? (
                   <span className="badge dl" onClick={(e) => { e.stopPropagation(); }}>下载中 {Math.round(dl.pct)}%</span>
                 ) : (

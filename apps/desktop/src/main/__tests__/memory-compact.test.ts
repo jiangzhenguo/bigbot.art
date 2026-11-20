@@ -273,6 +273,16 @@ describe('MemoryStore.buildContext 注入激活技能指令(@当前技能」段)
     expect(ctx.systemPrompt).not.toContain('【要不要角色卡 / 场景卡】');
   });
 
+  it('未激活技能时仍注入跨镜场景一致性(广角定场 + 场景列)', () => {
+    const pid = `p-scene-lock-global-${Date.now()}`;
+    const ctx = store.buildContext(pid, 'cA', '继续做包厢多镜');
+    expect(ctx.systemPrompt).toContain('【跨镜场景一致性');
+    expect(ctx.systemPrompt).toContain('场景卡·名字');
+    expect(ctx.systemPrompt).toContain('广角定场');
+    expect(ctx.systemPrompt).toContain('「场景」列');
+    expect(ctx.systemPrompt).toContain('禁止灰底');
+  });
+
   it('summary 技能的必读警告不再把「跳过角色卡」当成唯一反例', () => {
     const pid = `p-skill-cards-sum-${Date.now()}`;
     store.setActiveSkillId(pid, 'cA', 'skill-paper-summary');

@@ -76,3 +76,19 @@ describe('既有切换行为回归', () => {
     expect(modeSwitchDecision(QWEN_EDIT, 'no-such-mode')).toBeNull();
   });
 });
+
+describe('MiniMax H3 Image 编辑模式', () => {
+  const H3 = 'MiniMax/MiniMax-H3-Image';
+
+  it('instruction 保留 H3;短别名与本地目录也识别', () => {
+    for (const model of [H3, 'minimax-h3-image', '/models/MiniMax-H3-Image']) {
+      expect(modeSwitchDecision(model, 'instruction'), model).toBeNull();
+    }
+  });
+
+  it('latent i2i / inpaint / outpaint 不支持时推荐既有可用模型', () => {
+    expect(modeSwitchDecision(H3, 'img2img')).toEqual({ recommend: ZIMAGE });
+    expect(modeSwitchDecision(H3, 'inpaint')).toEqual({ recommend: QWEN_EDIT });
+    expect(modeSwitchDecision(H3, 'outpaint')).toEqual({ recommend: QWEN_EDIT });
+  });
+});

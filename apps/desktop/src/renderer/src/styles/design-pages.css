@@ -690,7 +690,11 @@ body{background:radial-gradient(1100px 720px at 92% -10%, color-mix(in oklab,var
 /* @ 提及节点弹层:浮在输入框上方,宽度跟输入框走(覆盖 .pop 的 min-width) */
 .pg-canvas .mention-pop{bottom:calc(100% + 6px);left:0;right:0;min-width:0;max-height:240px;overflow:auto}
 .pg-canvas .toolrow{display:flex;gap:6px;margin-top:9px;align-items:center;flex-wrap:wrap;position:relative}
-.pg-canvas .toolrow .pop{bottom:calc(100% + 6px);left:0}
+.pg-canvas .toolrow .pop{bottom:calc(100% + 6px);left:0;max-height:min(360px,50vh);overflow:auto}
+.pg-canvas .toolrow .pop-q{position:sticky;top:0;z-index:1;display:block;box-sizing:border-box;width:calc(100% - 4px);margin:2px 2px 6px;padding:6px 8px;border:1px solid var(--border);border-radius:8px;background:var(--bg);font-size:12px}
+.pg-canvas .toolrow .model-pop{min-width:280px;max-width:420px}
+.pg-canvas .toolrow .model-pop .pop-it{min-width:0}
+.pg-canvas .toolrow .model-pop .pop-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pg-canvas .composer-bar{display:flex;align-items:flex-end;gap:8px;margin-top:9px}
 .pg-canvas .composer-bar .toolrow{flex:1;min-width:0;margin-top:0}
 /* 发送 / 停止:圆形图标,停在工具行右侧,不再用长文案按钮 */
@@ -1211,6 +1215,21 @@ body{background:radial-gradient(1100px 720px at 92% -10%, color-mix(in oklab,var
 .pg-settings .pv-mrow+.pv-mrow{margin-top:6px}
 .pg-settings .pv-mrow.on{border-color:var(--accent);background:color-mix(in oklab,var(--accent) 6%,transparent)}
 .pg-settings .pv-sel{flex:none;color:var(--accent);font-size:12px;font-weight:700}
+/* Cursor CLI:一个模型一行。思考强度和快慢在选中后组合,列表自己滚动。 */
+.pg-settings .cursor-model-box{margin-top:2px}
+.pg-settings .cursor-model-list{margin-top:8px;max-height:360px;overflow:auto;border:1px solid var(--border-soft);border-radius:var(--radius-md);background:var(--bg)}
+.pg-settings .cursor-model-item{border-bottom:1px solid var(--border-soft)}
+.pg-settings .cursor-model-item:last-child{border-bottom:0}
+.pg-settings .cursor-model-list .pv-mrow{width:100%;border:0;border-radius:0;margin:0;background:transparent;text-align:left}
+.pg-settings .cursor-model-list .pv-mrow:hover{background:color-mix(in oklab,var(--fg) 4%,transparent)}
+.pg-settings .cursor-model-list .pv-mrow.on{border-color:transparent;background:color-mix(in oklab,var(--accent) 8%,transparent)}
+.pg-settings .cursor-model-list .pv-mrow .sub{margin-top:1px;font-size:10.5px}
+.pg-settings .cursor-model-combo{padding:4px 10px 10px;background:color-mix(in oklab,var(--accent) 8%,transparent)}
+.pg-settings .cursor-combo-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.pg-settings .cursor-combo-row+.cursor-combo-row{margin-top:6px}
+.pg-settings .cursor-combo-row .k{flex:none;font-size:10.5px;color:var(--meta)}
+.pg-settings .cursor-model-combo .chip{padding:3px 10px}
+.pg-settings .cursor-model-combo .chip:disabled{opacity:.35;cursor:not-allowed}
 .pg-settings .pv-mdel{color:var(--meta);padding:2px 7px;border-radius:6px;font-size:13px}
 .pg-settings .pv-mdel:hover{color:var(--danger);background:color-mix(in oklab,var(--danger) 9%,transparent)}
 .pg-settings .pv-empty{font-size:11px;color:var(--muted);padding:9px 10px;border:1px dashed var(--border);border-radius:var(--radius-sm);text-align:center;line-height:1.6}
@@ -1286,8 +1305,12 @@ body{background:radial-gradient(1100px 720px at 92% -10%, color-mix(in oklab,var
 .pg-settings .lm-select b{font-weight:500}
 .pg-settings .lm-caret{color:var(--meta);font-size:10px}
 .pg-settings .lm-select.loading{pointer-events:none;opacity:.7}
-.lm-pop{position:fixed;z-index:150;min-width:340px;padding:5px;border-radius:14px;background:var(--glass-bg-strong);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);box-shadow:var(--glass-shadow-lg),var(--glass-spec);border:1px solid var(--glass-border)}
-.lm-phead{padding:7px 10px 5px;font-size:11px;color:var(--muted)}
+.lm-pop{position:fixed;z-index:150;min-width:340px;max-height:min(440px, calc(100vh - 24px));display:flex;flex-direction:column;overflow:hidden;padding:5px;border-radius:14px;background:var(--glass-bg-strong);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);box-shadow:var(--glass-shadow-lg),var(--glass-spec);border:1px solid var(--glass-border)}
+.lm-phead{padding:7px 10px 5px;font-size:11px;color:var(--muted);flex:none}
+.lm-q{box-sizing:border-box;flex:none;margin:2px 6px 6px;border:1px solid var(--border);border-radius:8px;padding:6px 8px;font-size:12px;font-family:var(--font-mono);background:var(--bg);color:var(--fg);width:calc(100% - 12px)}
+.lm-q:focus{outline:none;border-color:var(--accent)}
+.lm-plist{overflow:auto;min-height:0}
+.lm-empty{padding:14px 10px;font-size:11px;color:var(--muted);text-align:center}
 .lm-item{display:flex;align-items:center;gap:9px;width:100%;padding:8px 10px;border-radius:9px;font-size:var(--text-xs);transition:background var(--motion-fast)}
 .lm-item:hover{background:color-mix(in oklab,var(--fg) 5%,transparent)}
 .lm-item .ck{width:14px;flex:none;color:var(--accent);font-size:12px;text-align:center}

@@ -12,11 +12,11 @@ import { ImageTakeSection } from './ImageTakeSection';
 import { useTakeResult } from './useTakeResult';
 import { ImagePreview } from './ImagePreview';
 import { KVSection } from './fields';
-import { ModelCombo, matchModel } from './ModelCombo';
-import { DEFAULT_EDIT_STEPS, capabilityOf, defaultEditSteps, resolveImageModel } from '@bigbotart/shared';
+import { ModelCombo, matchModel, useImageModelReady } from './ModelCombo';
+import { DEFAULT_EDIT_STEPS, capabilityOf, defaultEditSteps, resolveImageModel, isH3ImageModel, snapH3ImageSize } from '@bigbotart/shared';
 import { useToolModels } from '../tool-models-store';
 import { GenStatePanel } from './GenState';
-import { UpstreamCard, RefImagesCard, resolveRefImages, ImageStrengthField, OutputResolutionField, OutputSizeField, OutpaintPads, MaskField, ActionBar } from './image-ui';
+import { UpstreamCard, RefImagesCard, resolveRefImages, ImageStrengthField, OutputResolutionField, OutputSizeField, OutpaintPads, MaskField, ActionBar, AspectPresets, H3_IMAGE_EXTRA_RESOLUTIONS } from './image-ui';
 import { previewUrlOf } from '../media';
 import { SaveToLibraryButton } from './SaveToLibraryButton';
 
@@ -219,7 +219,7 @@ export function parseSizeInput(raw: string): number | null {
  * 自定义 repoId(matchModel 匹配不到)不自动切换,由用户自行负责。
  */
 const MODE_MODELS: Record<string, { allowed: string[]; recommend: string }> = {
-  instruction: { allowed: ['mlx-community/Qwen-Image-Edit-8bit', 'AbstractFramework/flux.2-klein-9b-8bit', 'Qwen/Qwen-Image-2.1', 'Qwen/Qwen-Image-2.1-Turbo', 'Qwen-Image-2.1-Turbo-Heretic'], recommend: 'mlx-community/Qwen-Image-Edit-8bit' },
+  instruction: { allowed: ['MiniMax/MiniMax-H3-Image', 'mlx-community/Qwen-Image-Edit-8bit', 'AbstractFramework/flux.2-klein-9b-8bit', 'Qwen/Qwen-Image-2.1', 'Qwen/Qwen-Image-2.1-Turbo', 'Qwen-Image-2.1-Turbo-Heretic'], recommend: 'mlx-community/Qwen-Image-Edit-8bit' },
   img2img: { allowed: ['AbstractFramework/z-image-turbo-8bit', 'AbstractFramework/flux.2-klein-9b-8bit', 'Qwen/Qwen-Image-2.1', 'Qwen/Qwen-Image-2.1-Turbo', 'Qwen-Image-2.1-Turbo-Heretic'], recommend: 'AbstractFramework/z-image-turbo-8bit' },
   inpaint: { allowed: ['mlx-community/Qwen-Image-Edit-8bit', 'AbstractFramework/flux.2-klein-9b-8bit', 'AbstractFramework/z-image-turbo-8bit'], recommend: 'mlx-community/Qwen-Image-Edit-8bit' },
   outpaint: { allowed: ['mlx-community/Qwen-Image-Edit-8bit', 'AbstractFramework/flux.2-klein-9b-8bit'], recommend: 'mlx-community/Qwen-Image-Edit-8bit' },
@@ -384,6 +384,7 @@ export function ImageEditInspector(p: ImageEditInspectorProps) {
   // 订阅式读取(2026-10-14):冷启动缓存未加载时不再误显内置默认(见 tool-models-store)
   const toolModels = useToolModels();
   const model = String(d.model ?? '').trim() || (resolveImageModel(toolModels, capabilityOf('image-edit', mode)) ?? '');
+  const h3Image = isH3ImageModel(model);
   const prompt = String(d.prompt ?? '');
   const inputAssetId = String(d.inputAssetId ?? '');
   const maskAssetId = String(d.maskAssetId ?? '');
@@ -517,15 +518,7 @@ export function ImageEditInspector(p: ImageEditInspectorProps) {
 
   const upstreamStale = imgFrom?.nodeId ? !!nodes.find((n) => n.id === imgFrom.nodeId)?.stale : false;
 
-  const [modelReady, setModelReady] = useState(true);
-  useEffect(() => {
-    const repo = matchModel(model)?.repoId;
-    if (!repo) return;
-    void window.bigbotart
-      .mlxgenModels()
-      .then((list) => setModelReady(!!list.find((m) => m.repoId === repo)?.downloaded))
-      .catch(() => {});
-  }, [model]);
+  const modelReady = useImageModelReady(model);
 
   const canSubmit = !running && !upstreamStale && !(mode === 'inpaint' && !maskAssetId);
   const submitHint =
@@ -545,6 +538,7 @@ export function ImageEditInspector(p: ImageEditInspectorProps) {
         toastMsg={toastMsg}
         modelDownloaded={modelReady}
         onDownloadModel={() => {
+          if (h3Image) { toastMsg('MiniMax H3 Image 请先到「设置 → 引擎」配置图像模型与文本编码器目录'); return; }
           const repo = matchModel(model)?.repoId;
           if (!repo) { toastMsg('当前为自定义模型,请到设置页下载'); return; }
           void window.bigbotart.mlxgenDownload(repo).then((r) => toastMsg(r.ok ? `已开始下载 ${repo}` : `下载失败:${r.error ?? ''}`));
@@ -717,6 +711,19 @@ export function ImageEditInspector(p: ImageEditInspectorProps) {
           />
         ) : null}
 
+        {h3Image ? (
+          <>
+            <AspectPresets
+              width={explicitW ?? 2048}
+              height={explicitH ?? 2048}
+              disabled={running}
+              extraResolutions={H3_IMAGE_EXTRA_RESOLUTIONS}
+              onChange={(patch) => setData(snapH3ImageSize(patch.width, patch.height))}
+            />
+            <div className="f-hint">输入图是 &lt;Picture 1&gt;，ref-image 依次是 &lt;Picture 2&gt;…；合计最多 16 张。提示词请先写保留什么，再写修改与目标图。</div>
+          </>
+        ) : null}
+
         {mode === 'inpaint' ? (
           <MaskField
             baseSrc={up.src}
@@ -752,7 +759,20 @@ export function ImageEditInspector(p: ImageEditInspectorProps) {
 
         <div className="f-sec">
           <div className="f-sec-h"><span className="lbl">模型</span></div>
-          <ModelCombo value={model} onChange={(v) => setData({ model: v })} disabled={running} />
+          <ModelCombo
+            value={model}
+            onChange={(v) => {
+              if (isH3ImageModel(v) && mode !== 'instruction') {
+                setData({ model: v, mode: 'instruction', ...snapH3ImageSize(explicitW ?? 2048, explicitH ?? 2048) });
+                toastMsg('MiniMax H3 Image 仅支持指令/参考编辑，已切换到「指令」模式');
+              } else {
+                setData(isH3ImageModel(v)
+                  ? { model: v, ...snapH3ImageSize(explicitW ?? 2048, explicitH ?? 2048) }
+                  : { model: v });
+              }
+            }}
+            disabled={running}
+          />
         </div>
 
         {/* 采样步数:编辑原本没有该控件,导致编辑质量被静默固定在模型自身默认步数
@@ -760,32 +780,51 @@ export function ImageEditInspector(p: ImageEditInspectorProps) {
             这类细活明显不够)。现在按 model 给默认(Turbo=8 / 其它=30)并**写回 data**
             (见上方 defaultEditStepsForModel 注释),滑块显示几步就实跑几步;拖动即覆盖。
             min 保留下限 4 以兼容存量节点里的小步数 */}
-        <div className="f-sec">
-          <div className="f-sec-h">
-            <span className="lbl">采样</span>
-            <span className="mut" style={{ fontSize: 10.5 }}>默认 {defaultStepsForModel} 步 · 拖动可覆盖</span>
-          </div>
-          <div className="f-row">
-            <span className="f-lbl">steps</span>
-            <div className="range" style={{ flex: 1, minWidth: 120 }}>
-              <input
-                type="range"
-                min={EDIT_STEPS_MIN}
-                max={EDIT_STEPS_MAX}
-                value={steps}
-                disabled={running}
-                onChange={(e) => setData({ steps: Number(e.target.value) })}
-              />
-              <span className="val mono">{steps}</span>
+        {!h3Image ? (
+          <div className="f-sec">
+            <div className="f-sec-h">
+              <span className="lbl">采样</span>
+              <span className="mut" style={{ fontSize: 10.5 }}>默认 {defaultStepsForModel} 步 · 拖动可覆盖</span>
+            </div>
+            <div className="f-row">
+              <span className="f-lbl">steps</span>
+              <div className="range" style={{ flex: 1, minWidth: 120 }}>
+                <input
+                  type="range"
+                  min={EDIT_STEPS_MIN}
+                  max={EDIT_STEPS_MAX}
+                  value={steps}
+                  disabled={running}
+                  onChange={(e) => setData({ steps: Number(e.target.value) })}
+                />
+                <span className="val mono">{steps}</span>
+              </div>
             </div>
           </div>
-        </div>
+        ) : (
+          <div className="f-sec">
+            <div className="f-sec-h"><span className="lbl">采样与种子</span><span className="mut" style={{ fontSize: 10.5 }}>引擎固定 6 步</span></div>
+            <input
+              key={`${node.id}-h3-edit-seed`}
+              className="f-in full mono"
+              type="number"
+              step={1}
+              defaultValue={Number(d.seed ?? 42)}
+              disabled={running}
+              onBlur={(e) => {
+                const n = Number(e.currentTarget.value);
+                if (Number.isInteger(n)) setData({ seed: n });
+              }}
+              onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+            />
+          </div>
+        )}
       </div>
 
       <KVSection
         rows={[
-          ['引擎', 'mlxgen · generate 子命令'],
-          ['路由', mode === 'instruction' ? 'edit-reference(自动)' : mode === 'img2img' ? 'latent img2img' : mode === 'inpaint' ? 'masked-edit' : 'outpaint'],
+          ['引擎', h3Image ? 'h3.c · --image' : 'mlxgen · generate 子命令'],
+          ['路由', h3Image ? 'image_conditioned · 固定 6 步' : mode === 'instruction' ? 'edit-reference(自动)' : mode === 'img2img' ? 'latent img2img' : mode === 'inpaint' ? 'masked-edit' : 'outpaint'],
           /* 卡片隐藏时这行是唯一的输入状态出口,故即使「未绑定」也要如实给出
              (单张参考图尤其需要它 —— 参考图卡按「多于一张」才渲染,否则那张图就没有任何提示) */
           ['输入', inputAssetId ? 'Asset 直绑' : frameSrc ? 'shot 抽帧' : imgFrom ? '上游直通' : refImages.length ? '无底图' : '未绑定'],

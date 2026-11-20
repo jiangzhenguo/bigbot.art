@@ -12,6 +12,7 @@ import {
   standingCardPoseWarning,
   extractPromptText,
   rejectDirectShotPrompt,
+  dispatchH3PromptCompletion,
   requestH3PromptCompletion,
   shotCreateCarriesPrompt,
 } from '../h3-prompt.js';
@@ -145,6 +146,60 @@ describe('buildH3WriteMessages', () => {
     expect(msg.user).toContain('静帧');
     expect(msg.user).toContain('不要原样照抄');
     expect(msg.user).toContain('旧提示词原文');
+  });
+});
+
+describe('dispatchH3PromptCompletion', () => {
+  it('Cursor CLI 不发 HTTP,把正文交给本机 cursor-agent', async () => {
+    let fetched = false;
+    const fetchImpl = (async () => {
+      fetched = true;
+      return new Response('no', { status: 500 });
+    }) as typeof fetch;
+    const got = await dispatchH3PromptCompletion(
+      { backend: 'cursor-cli', baseUrl: 'cursor-cli://local', model: 'composer-2.5', protocol: 'chat' },
+      { system: '你是写手', user: '写镜头' },
+      {
+        fetchImpl,
+        cursorText: async (input) => {
+          expect(input).toEqual({ system: '你是写手', user: '写镜头', model: 'composer-2.5' });
+          return '竖屏影棚，人物走向窗边，柔光，无字幕无水印，镜头缓慢推进。';
+        },
+      },
+    );
+    expect(fetched).toBe(false);
+    expect(got).toEqual({
+      ok: true,
+      text: '竖屏影棚，人物走向窗边，柔光，无字幕无水印，镜头缓慢推进。',
+      model: 'composer-2.5',
+    });
+  });
+
+  it('只给 cursor-cli:// 地址、没标 backend 时也不发 HTTP', async () => {
+    let fetched = false;
+    const fetchImpl = (async () => {
+      fetched = true;
+      return new Response('no', { status: 500 });
+    }) as typeof fetch;
+    const got = await dispatchH3PromptCompletion(
+      { baseUrl: 'cursor-cli://local', model: '', protocol: 'chat' },
+      { system: 's', user: 'u' },
+      { fetchImpl, cursorText: async () => '竖屏影棚，人物走向窗边，柔光，无字幕无水印，镜头缓慢推进。' },
+    );
+    expect(fetched).toBe(false);
+    expect(got.ok).toBe(true);
+  });
+
+  it('Cursor CLI 启动失败时返回写提示词失败,而不是 fetch failed', async () => {
+    const got = await dispatchH3PromptCompletion(
+      { backend: 'cursor-cli', baseUrl: 'cursor-cli://local', model: '', protocol: 'chat' },
+      { system: 's', user: 'u' },
+      { cursorText: async () => { throw new Error('无法启动 Cursor CLI(cursor-agent): spawn ENOENT'); } },
+    );
+    expect(got).toEqual({
+      ok: false,
+      error: '写提示词的模型请求失败:无法启动 Cursor CLI(cursor-agent): spawn ENOENT',
+    });
   });
 });
 

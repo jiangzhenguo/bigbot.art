@@ -31,6 +31,7 @@ const api: BigBotArtApi = {
   savePngAsset: (input: { name: string; dataUrl: string; projectId?: string; tags?: string[] }) =>
     ipcRenderer.invoke(ch('savePngAsset'), input),
   checkProviders: () => ipcRenderer.invoke(ch('checkProviders')),
+  h3ImageStatus: () => ipcRenderer.invoke(ch('h3ImageStatus')),
   submitRender: (req: RenderRequest) => ipcRenderer.invoke(ch('submitRender'), req),
   renderStatus: (provider, handle) => ipcRenderer.invoke(ch('renderStatus'), provider, handle),
   cancelRender: (provider, handle) => ipcRenderer.invoke(ch('cancelRender'), provider, handle),
@@ -203,6 +204,7 @@ const api: BigBotArtApi = {
     ipcRenderer.invoke(ch('llmTestConnection'), input),
   llmListRemoteModels: (input: { baseUrl: string; apiKey?: string; providerId?: string }) =>
     ipcRenderer.invoke(ch('llmListRemoteModels'), input),
+  llmListCursorModels: () => ipcRenderer.invoke(ch('llmListCursorModels')),
   credentialSet: (providerId: string, apiKey: string) =>
     ipcRenderer.invoke(ch('credentialSet'), providerId, apiKey),
   credentialDelete: (providerId: string) => ipcRenderer.invoke(ch('credentialDelete'), providerId),

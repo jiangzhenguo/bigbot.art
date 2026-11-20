@@ -126,6 +126,12 @@ export class RenderQueue {
     return [...this.jobs].sort((a, b) => (a.createdAt < b.createdAt ? -1 : 1));
   }
 
+  /** 设置页改了引擎路径后立即可重探测;否则旧失败结果会在缓存里再挡住 60 秒。 */
+  invalidateProviderReady(id?: ProviderId): void {
+    if (id) this.providerReadyCache.delete(id);
+    else this.providerReadyCache.clear();
+  }
+
   /** 对外精简视图:剔除内部 req(含参数/提示词/引用大对象),仅暴露渲染层所需字段 */
   slimList(): RenderJob[] {
     return this.jobs
