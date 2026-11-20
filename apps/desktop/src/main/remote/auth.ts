@@ -3,6 +3,10 @@
  *
  * 口令明文只在生成的那一次离开这个模块。磁盘上是 scrypt 哈希,模式 0600。
  * cookie 里是 session id,不是口令。进程重启后会话清空。
+ *
+ * 另有一个**本机令牌**文件(remote-local-token.json,0600):它只用于「回环且非隧道」
+ * 的连接换取会话,让同机程序(如 DSH 插件)不必手工粘贴口令。浏览器网页读不到本机文件,
+ * 尾网设备也拿不到它,所以它不降低对外防护;本机进程本来就有同用户文件权限,不多给。
  */
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -71,6 +75,59 @@ export function verifyPassphrase(dataDir: string, passphrase: string): boolean {
   });
   if (actual.length !== expected.length) return false;
   return timingSafeEqual(actual, expected);
+}
+
+/* ────────────────────────── 本机令牌(回环免粘贴) ────────────────────────── */
+
+interface LocalTokenFile {
+  version: 1;
+  token: string;
+  createdAt: string;
+}
+
+/** 本机令牌文件路径(与口令哈希同目录,权限 0600)。 */
+export function localTokenFile(dataDir: string): string {
+  return join(dataDir, 'remote-local-token.json');
+}
+
+/** 读取本机令牌;文件缺失或损坏返回 null。 */
+export function readLocalToken(dataDir: string): string | null {
+  const file = localTokenFile(dataDir);
+  if (!existsSync(file)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf8')) as Partial<LocalTokenFile>;
+    return typeof parsed.token === 'string' && parsed.token.length >= 32 ? parsed.token : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 轮换本机令牌;旧令牌立即失效。 */
+export function rotateLocalToken(dataDir: string): string {
+  const token = randomBytes(32).toString('base64url');
+  const body: LocalTokenFile = { version: 1, token, createdAt: new Date().toISOString() };
+  mkdirSync(dataDir, { recursive: true });
+  const file = localTokenFile(dataDir);
+  writeFileSync(file, JSON.stringify(body, null, 2), { mode: 0o600 });
+  chmodSync(file, 0o600);
+  return token;
+}
+
+/** 确保本机令牌存在(服务器启动时调用),返回当前令牌。 */
+export function ensureLocalToken(dataDir: string): string {
+  return readLocalToken(dataDir) ?? rotateLocalToken(dataDir);
+}
+
+/**
+ * 校验本机令牌。只在调用方已确认「回环且非隧道」后调用。
+ * @param dataDir - 数据目录
+ * @param candidate - 请求带来的令牌
+ * @returns 是否匹配
+ */
+export function verifyLocalToken(dataDir: string, candidate: string): boolean {
+  const expected = readLocalToken(dataDir);
+  if (!expected || candidate.length !== expected.length) return false;
+  return timingSafeEqual(Buffer.from(candidate), Buffer.from(expected));
 }
 
 export class SessionStore {

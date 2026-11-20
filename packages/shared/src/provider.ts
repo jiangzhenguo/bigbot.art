@@ -7,7 +7,7 @@
 import type { Asset, QualityTier } from './domain.js';
 
 /** 引擎类型 */
-export type ProviderId = 'h3c' | 'mlxgen' | 'comfyui' | 'mock';
+export type ProviderId = 'h3c' | 'h3image' | 'mlxgen' | 'comfyui' | 'mock';
 
 /** 引擎支持的输入能力声明(前端据此禁用不支持的选项) */
 export interface ProviderCapabilities {

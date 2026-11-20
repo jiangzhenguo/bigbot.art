@@ -10,6 +10,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
 import { RPC_CATALOG, type AppSettings } from '@bigbotart/shared';
+import { TUNNEL_SECRET_HEADER } from '@bigbotart/relay/protocol';
 
 const tmpHome = mkdtempSync(join(tmpdir(), 'bba-remote-'));
 process.env.BIGBOTART_HOME = tmpHome;
@@ -20,7 +21,7 @@ const { createRemoteServer } = await import('../remote/server.js');
 const { resolveAssetFile, resolveOutputFile } = await import('../remote/media.js');
 const { EventHub } = await import('../event-hub.js');
 const { ASSETS_DIR, OUTPUTS_DIR } = await import('../assets.js');
-const { rotatePassphrase } = await import('../remote/auth.js');
+const { rotatePassphrase, readLocalToken } = await import('../remote/auth.js');
 const { isLoopback, tailscaleDnsName, tailscaleIpv4, tailscaleLogin } = await import('../remote/tailscale.js');
 
 type Control = Awaited<ReturnType<typeof startServer>>['control'];
@@ -70,6 +71,7 @@ async function startServer(opts: {
   enabled?: boolean;
   port?: number;
   withPassphrase?: boolean;
+  tunnelSecret?: string;
 }) {
   if (opts.loopback) process.env.BIGBOTART_REMOTE_LOOPBACK = '1';
   else delete process.env.BIGBOTART_REMOTE_LOOPBACK;
@@ -85,6 +87,7 @@ async function startServer(opts: {
     dataDir,
     lookupTailscale: opts.lookupTailscale,
     whois: opts.whois,
+    tunnelSecret: opts.tunnelSecret,
   });
   openControls.push(control);
   const port = opts.port ?? (await freePort());
@@ -114,6 +117,23 @@ async function login(port: number, secret = passphrase, origin?: string): Promis
       ...(origin ? { origin } : {}),
     },
     body: JSON.stringify({ passphrase: secret }),
+  });
+}
+
+/** 用本机令牌登录(免粘贴口令)。 */
+async function loginLocalToken(
+  port: number,
+  token: string,
+  extraHeaders: Record<string, string> = {},
+): Promise<Response> {
+  return fetch(`http://127.0.0.1:${port}/session`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      host: `127.0.0.1:${port}`,
+      ...extraHeaders,
+    },
+    body: JSON.stringify({ localToken: token }),
   });
 }
 
@@ -440,6 +460,59 @@ describe('非回环连接要过 whois', () => {
     const loop = await fetch(`http://127.0.0.1:${port}/session`);
     expect(loop.status).toBe(401);
     expect(seen).toEqual([]);
+  });
+});
+
+describe('本机令牌(回环免粘贴)', () => {
+  it('回环可用本机令牌换会话并调用 RPC', async () => {
+    const { port } = await startServer({
+      loopback: true,
+      handlers: new Map([['list-projects', () => []]]),
+    });
+    const token = readLocalToken(tmpHome);
+    expect(token).toBeTruthy();
+    const res = await loginLocalToken(port, token!);
+    expect(res.status).toBe(200);
+    const cookie = cookieOf(res);
+    const rpc = await fetch(`http://127.0.0.1:${port}/rpc`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ method: 'listProjects', params: [] }),
+    });
+    const body = (await rpc.json()) as { ok?: boolean };
+    expect(body.ok).toBe(true);
+  });
+
+  it('错误令牌被拒,口令仍然可用', async () => {
+    const { port } = await startServer({ loopback: true });
+    const wrong = await loginLocalToken(port, 'not-the-token');
+    expect(wrong.status).toBe(401);
+    expect(((await wrong.json()) as { error?: string }).error).toContain('本机令牌');
+    expect((await login(port)).status).toBe(200);
+  });
+
+  it('隧道转发的回环请求不接受本机令牌', async () => {
+    const { port } = await startServer({ loopback: true, tunnelSecret: 'tunnel-secret-e2e' });
+    const token = readLocalToken(tmpHome)!;
+    const blocked = await loginLocalToken(port, token, { [TUNNEL_SECRET_HEADER]: 'tunnel-secret-e2e' });
+    expect(blocked.status).toBe(401);
+    expect(((await blocked.json()) as { error?: string }).error).toContain('回环');
+  });
+
+  it('轮换口令同时轮换本机令牌', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'bba-local-token-'));
+    rotatePassphrase(dataDir);
+    const { port, control } = await startServer({ loopback: true, dataDir });
+    const before = readLocalToken(dataDir)!;
+    expect(before).toBeTruthy();
+    const rotated = control.rotatePassphrase();
+    expect(rotated.ok).toBe(true);
+    const after = readLocalToken(dataDir)!;
+    expect(after).toBeTruthy();
+    expect(after).not.toBe(before);
+    expect((await loginLocalToken(port, before)).status).toBe(401);
+    expect((await loginLocalToken(port, after)).status).toBe(200);
+    rmSync(dataDir, { recursive: true, force: true });
   });
 });
 

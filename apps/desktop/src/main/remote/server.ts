@@ -6,6 +6,8 @@
  * BIGBOTART_REMOTE_LOOPBACK=1 只绑回环,给没有 Tailscale 的 dry-run 冒烟用。
  *
  * 回到 127.0.0.1 不等于免登录。/rpc、/media、/events 仍要会话 cookie。
+ * 同机程序可以用 remote-local-token.json 里的本机令牌换 cookie(仅回环、非隧道;
+ * 见 auth.ts 的 rotateLocalToken),免去手工粘贴口令;网页读不到该文件。
  * 只有带进程内隧道密钥的回环连接,才采信它带来的客户端 IP 和 https。
  */
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -26,11 +28,14 @@ import {
   SESSION_COOKIE,
   SESSION_TTL_MS,
   SessionStore,
+  ensureLocalToken,
   hasPassphrase,
   originAllowed,
   readCookie,
+  rotateLocalToken,
   rotatePassphrase,
   sessionSetCookie,
+  verifyLocalToken,
   verifyPassphrase,
 } from './auth';
 import { resolveAssetFile, resolveOutputFile } from './media';
@@ -346,17 +351,34 @@ export function createRemoteServer(deps: RemoteServerDeps): RemoteControl {
     }
     const raw = await readBody(req);
     let passphrase = '';
+    let localToken = '';
     try {
-      const parsed = JSON.parse(raw.toString('utf8')) as { passphrase?: unknown };
+      const parsed = JSON.parse(raw.toString('utf8')) as { passphrase?: unknown; localToken?: unknown };
       passphrase = typeof parsed.passphrase === 'string' ? parsed.passphrase : '';
+      localToken = typeof parsed.localToken === 'string' ? parsed.localToken : '';
     } catch {
       json(res, 400, { ok: false, error: '登录请求不是 JSON' });
       return;
     }
-    if (!verifyPassphrase(dataDir, passphrase)) {
+    /* 本机令牌只认「回环且不是隧道转发」:隧道那一路虽然也来自 127.0.0.1,
+       但它代表的是公网客户端,不能因为进程内密钥对得上就免口令。 */
+    const localAllowed = isLoopback(clientIp(req)) && trustedTunnel(req) === null;
+    let ok = false;
+    let failure = '口令不正确';
+    if (passphrase) {
+      ok = verifyPassphrase(dataDir, passphrase);
+    } else if (localToken) {
+      failure = '本机令牌不正确';
+      if (!localAllowed) {
+        failure = '本机令牌只接受本机回环连接';
+      } else {
+        ok = verifyLocalToken(dataDir, localToken);
+      }
+    }
+    if (!ok) {
       const count = limiter.fail(ip);
       deps.logger.log('warn', `远程登录失败 ${ip} · 第 ${count} 次`);
-      json(res, 401, { ok: false, error: '口令不正确' });
+      json(res, 401, { ok: false, error: failure });
       return;
     }
     limiter.succeed(ip);
@@ -622,6 +644,12 @@ export function createRemoteServer(deps: RemoteServerDeps): RemoteControl {
       listening = true;
       error = undefined;
       urls = buildUrls(port);
+      try {
+        // 本机令牌只服务回环免粘贴;写失败不影响口令登录。
+        ensureLocalToken(dataDir);
+      } catch (e) {
+        deps.logger.log('warn', `本机令牌写入失败(不影响口令登录): ${(e as Error).message}`);
+      }
       deps.logger.log('info', `远程访问开 · ${urls.join(' ')}`);
     } catch (e) {
       await closeServers();
@@ -636,8 +664,10 @@ export function createRemoteServer(deps: RemoteServerDeps): RemoteControl {
     rotatePassphrase: () => {
       try {
         const passphrase = rotatePassphrase(dataDir);
+        // 口令轮换意味着"换锁":本机令牌与所有会话一起作废,避免旧凭据继续可用。
+        rotateLocalToken(dataDir);
         sessions.clear();
-        deps.logger.log('info', '远程访问口令已轮换,旧会话失效');
+        deps.logger.log('info', '远程访问口令与本机令牌已轮换,旧会话失效');
         return { ok: true, passphrase };
       } catch (e) {
         deps.logger.log('error', `远程访问口令写入失败: ${(e as Error).message}`);

@@ -74,6 +74,16 @@ export interface BigBotArtApi {
   queueStatus(): Promise<import('./domain').RenderJob[]>;
   /** 渲染队列变更推送(主进程同 tick 去抖合并,推送精简视图;返回退订函数;首次全量用 queueStatus()) */
   onQueueChanged(cb: (jobs: import('./domain').RenderJob[]) => void): () => void;
+  // 外部直调任务（DSH / CLI）；不创建项目或画布节点
+  bridgeSubmit(req: import('./bridge').BridgeJobRequest): Promise<import('./bridge').BridgeSubmitResult>;
+  bridgeStatus(jobId: string): Promise<import('./bridge').BridgeJob | null>;
+  bridgeList(filter?: import('./bridge').BridgeListFilter): Promise<import('./bridge').BridgeJobPage>;
+  bridgeCancel(jobId: string): Promise<import('./bridge').BridgeActionResult>;
+  bridgeRetry(jobId: string): Promise<import('./bridge').BridgeSubmitResult>;
+  /** 只删除任务索引记录，不删除产物文件；在途任务须先取消。 */
+  bridgeDelete(jobId: string): Promise<import('./bridge').BridgeActionResult>;
+  bridgeUpload(input: import('./bridge').BridgeUploadRequest): Promise<import('./bridge').BridgeUploadResult>;
+  onBridgeChanged(cb: (job: import('./bridge').BridgeJob) => void): () => void;
   // 项目 / 画布
   listProjects(): Promise<import('./domain').Project[]>;
   createProject(name: string): Promise<import('./domain').Project>;
@@ -506,3 +516,4 @@ export * from './agent-task.js';
 export * from './opencode-go.js';
 export * from './node-plugin.js';
 export * from './tts-voice.js';
+export * from './bridge.js';

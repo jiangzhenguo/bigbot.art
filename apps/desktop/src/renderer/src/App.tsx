@@ -7,6 +7,7 @@ import TimelinePage from './pages/TimelinePage';
 import SettingsPage from './pages/SettingsPage';
 import OnboardingPage from './pages/OnboardingPage';
 import ProjectsPage from './pages/ProjectsPage';
+import DshResourcesPage from './pages/DshResourcesPage';
 import ErrorBoundary from './components/ErrorBoundary';
 import { LoadingOverlay } from './components/LoadingOverlay';
 import { I18nProvider, translate, type Lang } from './i18n';
@@ -14,13 +15,14 @@ import { useColorScheme } from './hooks/useColorScheme';
 import type { Asset, CanvasSaveOptions, CanvasSnapshot, ProjectCanvases } from '@bigbotart/shared';
 import { addAssetToActiveCanvas } from './pages/assets/useInCanvas';
 
-export type Page = 'home' | 'canvas' | 'assets' | 'skills' | 'timeline' | 'settings' | 'onboarding' | 'projects';
+export type Page = 'home' | 'canvas' | 'assets' | 'dsh-resources' | 'skills' | 'timeline' | 'settings' | 'onboarding' | 'projects';
 
 /** 页面中文名(返回按钮文案用) */
 const PAGE_LABEL: Record<Page, string> = {
   home: '首页',
   canvas: '画布',
   assets: '资源管理',
+  'dsh-resources': 'DSH 资源',
   skills: 'Skills 库',
   timeline: '时间线',
   settings: '设置',
@@ -33,6 +35,7 @@ const PAGE_LOADING_TEXT: Record<Page, string> = {
   home: '正在回到首页…',
   canvas: '正在打开画布…',
   assets: '正在加载资源…',
+  'dsh-resources': '正在打开 DSH 资源…',
   skills: '正在加载技能…',
   timeline: '正在加载时间线…',
   settings: '正在加载设置…',
@@ -518,6 +521,11 @@ export default function App() {
             projectId={projectId}
             projectName={projects.find((p) => p.id === projectId)?.name ?? '未命名项目'}
           />
+        </ErrorBoundary>
+      )}
+      {currentPage === 'dsh-resources' && (
+        <ErrorBoundary name="DSH 资源">
+          <DshResourcesPage onBack={handleBack} backLabel={backLabel} />
         </ErrorBoundary>
       )}
       {currentPage === 'skills' && (

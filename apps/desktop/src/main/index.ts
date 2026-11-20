@@ -479,7 +479,7 @@ queue.onJobFinish = async (job) => {
       resultPath: job.resultPath,
       error: job.error,
     });
-  } else if (job.status === 'succeeded' || job.status === 'failed') {
+  } else if ((job.status === 'succeeded' || job.status === 'failed') && !job.nodeId.startsWith('bridge-')) {
     /* ⚠️ 兜底留痕(红线 R6:禁止静默吞错)。任务结局明确却没有 projectId 时,上面两个分支
        全落空 → 这条任务在 Take 历史里**完全不存在**,用户看到「生成成功但画布上什么都没有」,
        失败任务更是连错误都无处回查(2026-09-28 真实事故:Agent 提交漏传 projectId/canvasId,

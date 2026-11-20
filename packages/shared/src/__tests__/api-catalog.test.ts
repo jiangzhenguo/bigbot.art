@@ -5,10 +5,10 @@ import { describe, expect, it } from 'vitest';
 import { API_CATALOG, EVENT_CATALOG, RPC_CATALOG } from '../api-catalog.js';
 
 describe('API 目录', () => {
-  it('135 个 RPC + 7 个事件,名字不重复', () => {
-    expect(RPC_CATALOG).toHaveLength(135);
-    expect(EVENT_CATALOG).toHaveLength(7);
-    expect(API_CATALOG).toHaveLength(142);
+  it('142 个 RPC + 8 个事件,名字不重复', () => {
+    expect(RPC_CATALOG).toHaveLength(142);
+    expect(EVENT_CATALOG).toHaveLength(8);
+    expect(API_CATALOG).toHaveLength(150);
     const names = API_CATALOG.map((e) => e.name);
     expect(new Set(names).size).toBe(names.length);
   });
@@ -16,6 +16,7 @@ describe('API 目录', () => {
   it('事件频道沿用现有 IPC 字符串,不是方法名的 kebab-case', () => {
     expect(EVENT_CATALOG.map((e) => [e.name, e.ipcChannel])).toEqual([
       ['onQueueChanged', 'render-queue-changed'],
+      ['onBridgeChanged', 'bridge-changed'],
       ['onCanvasSnapshotUpdated', 'canvas-snapshot-updated'],
       ['onVideoPostProgress', 'video-post-progress'],
       ['onTtsProgress', 'tts-progress'],

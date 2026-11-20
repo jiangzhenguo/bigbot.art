@@ -142,6 +142,8 @@ export class RenderQueue {
         error: j.error,
         takeId: j.takeId,
         resultPath: j.resultPath,
+        actualProvider: j.actualProvider,
+        executionMode: j.executionMode,
         createdAt: j.createdAt,
         updatedAt: j.updatedAt,
       }))
@@ -210,6 +212,9 @@ export class RenderQueue {
       this.logger?.log("info", `[queue] ${providerId} 未就绪 → 兜底 mock`);
       p = this.registry.get('mock')!;
     }
+    // 最终 Provider 已确定：记录实际执行口径，供 DSH 等外部调用方区分真实推理、mock 与 dry-run 占位。
+    job.actualProvider = p.id;
+    job.executionMode = p.id === 'mock' ? 'mock' : process.env.BIGBOTART_DRYRUN !== '0' ? 'dry-run' : 'real';
     // ⚠️ 引擎探测(可能耗时数秒~20s)期间用户可能已取消:取消后不再启动引擎/不再 submit
     if (job.status !== 'running') {
       this.logger?.log("info", `[queue] job=${job.id} 探测期间已取消,不再启动引擎`);

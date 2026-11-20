@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "BigBotArt 桥接",
+    "description": "让 DeepSeek Harness 的 Agent 通过 BigBotArt 远程访问 RPC 桥接调用本机的视频、图片、图片编辑与语音生成能力。"
+  }
+}

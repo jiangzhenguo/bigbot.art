@@ -1,0 +1,22 @@
+# DSH Bundle 组合配置：把本插件作为一个独立条目插入 profile。
+#
+# config 里的默认值是「继承层」：用户在 DSH 设置页保存的值会覆盖它们。
+# defaults.* 里刻意留空 —— 空表示不覆盖，BigBotArt 用它自己的内部默认。
+- insert:
+    - id: bigbotart
+      name: '@jiangzhenguo/dsh-bigbotart'
+      config:
+        baseUrl: http://127.0.0.1:47321
+        accessToken: ''
+        localTokenPath: ''
+        defaults:
+          video: {}
+          imageGenerate: {}
+          imageEdit: {}
+          audio: {}
+        allowRealIntent: false
+        maxConcurrency: 2
+        dailyLimit: 20
+        attachImages: true
+        mediaRoots:
+          - ~/.bigbotart/outputs

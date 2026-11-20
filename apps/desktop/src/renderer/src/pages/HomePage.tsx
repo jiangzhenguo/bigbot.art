@@ -13,6 +13,7 @@ export type HomePageTarget =
   | 'home'
   | 'canvas'
   | 'assets'
+  | 'dsh-resources'
   | 'skills'
   | 'timeline'
   | 'settings'
@@ -449,9 +450,10 @@ export default function HomePage({
     }
   };
 
-  const renderSideLink = (item: { label: string; page: HomePageTarget }, icon: React.ReactNode) => (
+  const renderSideLink = (item: { label: string; page: HomePageTarget; odId?: string }, icon: React.ReactNode) => (
     <a
       className={`side-link${item.page === 'home' ? ' on' : ''}`}
+      data-od-id={item.odId}
       href="#"
       onClick={(e) => {
         e.preventDefault();
@@ -541,6 +543,13 @@ export default function HomePage({
                 <rect x="3" y="4" width="18" height="16" rx="2" />
                 <circle cx="9" cy="10" r="1.8" />
                 <path d="m4.5 18 5-5 3.5 3.5 3-3 3.5 3.5" />
+              </svg>,
+            )}
+            {renderSideLink(
+              { label: 'DSH 资源', page: 'dsh-resources', odId: 'home-nav-dsh-resources' },
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
+                <path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5Z" />
+                <path d="m4 7.5 8 4.5 8-4.5M12 12v9" />
               </svg>,
             )}
             {renderSideLink(

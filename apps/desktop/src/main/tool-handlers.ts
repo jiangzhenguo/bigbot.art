@@ -53,6 +53,8 @@ import {
   capabilityOf,
   resolveImageModel,
   healModelForRefImages,
+  imageProviderForModel,
+  isH3ImageModel,
   VIDEO_ASPECTS,
   VIDEO_TIERS,
   resolveShotSpecForRole,
@@ -623,12 +625,12 @@ export function buildImageSubmitParams(
       // create_node 故意不写 model,缺省在上面才解析成 Qwen/Qwen-Image-2.1;
       // 只看 d.model 会把「只有 ref-image」的 2.1 编辑误拦成「没有输入图」。
       const model = String(params.model ?? d.model ?? '');
-      const isQwen21 = /qwen.*2\.1/i.test(model);
+      const supportsReferenceOnlyEdit = /qwen.*2\.1/i.test(model) || isH3ImageModel(model);
       const hasRefs = node.kind === 'image-edit' && resolveRefImagePaths(canvas, node, assetPath).length > 0;
-      if (node.kind === 'image-upscale' || !(isQwen21 && hasRefs)) {
+      if (node.kind === 'image-upscale' || !(supportsReferenceOnlyEdit && hasRefs)) {
         return {
           ok: false,
-          error: `节点「${node.label || node.id}」没有输入图:请先用 canvas.connect 把图片/资产节点连到它的 input 端口(Qwen-Image-2.1 指令编辑可只连 ref-image 参考图)`,
+          error: `节点「${node.label || node.id}」没有输入图:请先用 canvas.connect 把图片/资产节点连到它的 input 端口(Qwen-Image-2.1 / MiniMax H3 Image 指令编辑可只连 ref-image 参考图)`,
         };
       }
     }
@@ -2228,8 +2230,18 @@ export class ToolHandlers {
           params: { ...submitParams, __refRoles: references.map((r) => r.role) },
         }).id;
       }
+      /* MiniMax H3 Image 的输入图上限是 16 张(底图 + ref-image),超了在 provider 侧报错更晚。 */
+      if (isImage && imageProviderForModel(String(submitParams.model ?? '')) === 'h3image') {
+        const count = (submitParams.inputPath ? 1 : 0) + references.filter((r) => r.role === 'ref-image').length;
+        if (count > 16) {
+          return {
+            ok: false,
+            result: `「${node.label || nodeId}」的输入图与 ref-image 合计 ${count} 张,超过 MiniMax H3 Image 的 16 张上限;请 canvas.disconnect 减少参考边后再提交。`,
+          };
+        }
+      }
       const handle = this.queue.submit({
-        provider: (node.data as { engine?: string }).engine === 'mlxgen' ? 'mlxgen' : isImage ? 'mlxgen' : 'h3c',
+        provider: isImage ? imageProviderForModel(String(submitParams.model ?? '')) : 'h3c',
         nodeId,
         slot: isImage ? 'image' : 'video',
         projectId: ctx.projectId || undefined,

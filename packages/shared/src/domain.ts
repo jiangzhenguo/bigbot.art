@@ -1162,6 +1162,10 @@ export interface RenderJob {
   error?: string;
   takeId?: string;
   resultPath?: string;
+  /** 实际执行 Provider（real 模式引擎未就绪回落 mock 时与 provider 不同）。 */
+  actualProvider?: string;
+  /** 实际执行口径；由 RenderQueue 在最终 Provider 选定后写入，不从当前设置反推。 */
+  executionMode?: 'real' | 'mock' | 'dry-run';
   /** 提交来源(RenderRequest.source 透传):'agent' 提交的任务完成后可触发 Agent 自动续跑 */
   source?: 'agent' | 'user';
   /** 🆕 Agent 会话 id(RenderRequest.threadId 透传;自动续跑用) */

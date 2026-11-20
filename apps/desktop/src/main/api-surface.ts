@@ -79,6 +79,8 @@ import {
   ensureSampleVoice,
 } from './tts';
 import type { RenderQueue } from './render-queue';
+import { BridgeJobStore } from './bridge-store';
+import { BridgeService } from './bridge';
 import type { AutoContinueController } from './auto-continue';
 import {
   COMPACT_KEEP_LAST,
@@ -284,7 +286,7 @@ ipcMain.handle('save-png-asset', (_e, input: { name: string; dataUrl: string; pr
 
 // ---------- IPC:渲染任务(经队列,槽位互斥) ----------
 ipcMain.handle('check-providers', () => registry.checkAll());
-ipcMain.handle('submit-render', (_e, req: RenderRequest) => {
+const submitRenderRequest = (req: RenderRequest) => {
   const params = req.params as Record<string, unknown>;
   logger.log('info', `submit-render node=${req.nodeId} slot=${req.slot} provider=${req.provider} takeId=${req.takeId ?? '—'} mode=${String(params.mode ?? '?')} tier=${String(params.tier ?? '?')} w=${String(params.width ?? '?')} h=${String(params.height ?? '?')}`);
   // 方案 D:提交前防呆 —— 单值参考端口(first-frame/last-frame/ref-audio/ref-video)多源 + 媒体匹配。
@@ -347,7 +349,21 @@ ipcMain.handle('submit-render', (_e, req: RenderRequest) => {
       .catch((e) => logger.log('warn', `take params 回写失败(不影响渲染): ${(e as Error).message}`));
   }
   return queue.submit(req);
-});
+};
+ipcMain.handle('submit-render', (_e, req: RenderRequest) => submitRenderRequest(req));
+
+/* ---------- 外部直调任务（DSH / CLI） ----------
+   与画布队列共用上面的 submitRenderRequest，因此参考组合、媒体类型与加速包校验只有一份。 */
+const bridgeStore = new BridgeJobStore(undefined, logger);
+bridgeStore.onChange = (job) => publish('bridge-changed', job);
+const bridge = new BridgeService({ store: bridgeStore, queue, assets, settings, logger, submitRender: submitRenderRequest });
+ipcMain.handle('bridge-submit', (_e, req: import('@bigbotart/shared').BridgeJobRequest) => bridge.submit(req));
+ipcMain.handle('bridge-status', (_e, jobId: string) => bridge.status(jobId));
+ipcMain.handle('bridge-list', (_e, filter?: import('@bigbotart/shared').BridgeListFilter) => bridge.list(filter));
+ipcMain.handle('bridge-cancel', (_e, jobId: string) => bridge.cancel(jobId));
+ipcMain.handle('bridge-retry', (_e, jobId: string) => bridge.retry(jobId));
+ipcMain.handle('bridge-delete', (_e, jobId: string) => bridge.delete(jobId));
+ipcMain.handle('bridge-upload', (_e, input: import('@bigbotart/shared').BridgeUploadRequest) => bridge.upload(input));
 
 // ---------- IPC:调试日志 ----------
 ipcMain.handle('debug-logs', () => logger.list());

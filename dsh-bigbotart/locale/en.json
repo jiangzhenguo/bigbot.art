@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "BigBotArt Bridge",
+    "description": "Lets the DeepSeek Harness agent drive local BigBotArt video, image, image editing and speech generation over the BigBotArt remote-access RPC bridge."
+  }
+}
