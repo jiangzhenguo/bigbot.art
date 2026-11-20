@@ -44,7 +44,7 @@ dsh plugin --profile web add /绝对路径/dsh-bigbotart
 | `maxConcurrency` | 插件在途任务数上限（0 = 不限） | `2` |
 | `dailyLimit` | 插件每日提交次数上限（0 = 不限） | `20` |
 | `attachImages` | 任务成功后把图片直接回显到聊天 | `true` |
-| `mediaRoots` | 允许回显的产物根目录 | `~/.bigbotart/outputs` |
+| `mediaRoots` | 额外允许回显的产物根目录；任务记录自己的 `resultPath` 目录会自动允许 | `~/.bigbotart/outputs` |
 
 `defaults.*` 的单次入参仍然优先；模型下拉的「跟随 App」= 不覆盖 BigBotArt 设置页的「工具模型」。分辨率按模型给上限：H3 可选到 4K，其余模型到 2K；`steps` / `guidance` / `seed` 留空表示跟随模型（H3 固定 6 步，不传采样参数）。
 
@@ -83,7 +83,7 @@ DSH: bba_job_wait { jobId: "bridge-…" }              → 卡片显示图片 + 
 
 - 图片是**持久附件**，刷新页面、重开会话后历史记录里仍然显示，不依赖浏览器缓存或本地文件协议。
 - 只回显 PNG/JPEG/WebP/GIF。视频（`.mp4`）与音频（`.wav`）暂不内嵌，只返回 `resultPath`；可在 BigBotArt「DSH 资源」里预览。
-- 读取范围受 `mediaRoots` 白名单约束（默认 `~/.bigbotart/outputs`）。产物在别处时，把该目录加进 `mediaRoots`。
+- 读取范围受 `mediaRoots` 白名单约束（默认 `~/.bigbotart/outputs`）；任务记录里的 `resultPath` 目录会自动加入允许范围，所以在 BigBotArt `.env` 里改过 outputs 也能回显。
 - 回显失败不会让任务失败：结果里会多一个 `imageError` 说明原因（例如产物不在白名单、DSH 未挂载附件服务、附件写入失败），`resultPath` 仍然可用。
 - 想关掉：设置里把「图片回显」关掉（`attachImages: false`）。
 
