@@ -246,11 +246,11 @@ describe('storyboard.materialize · 衔接=硬切', () => {
       markdown: [
         '# 分镜表',
         '',
-        '| 镜号 | 画面描述 | 对白/旁白 | 景别 | 运镜 | 时长(s) | 需配图 | 提示词(可选) | 衔接 |',
-        '|---|---|---|---|---|---|---|---|---|',
-        '| 1 | 夜街 | 无 | 中景 | 固定 | 5 | 是 |  | 硬切 |',
-        '| 2 | 走廊 | 无 | 中景 | 固定 | 5 | 是 |  | 硬切 |',
-        '| 3 | 走廊里接着走 | 无 | 中景 | 固定 | 4 | 否 |  | 接尾帧 |',
+        '| 镜号 | 画面描述 | 对白/旁白 | 景别 | 运镜 | 时长(s) | 需配图 | 提示词(可选) | 衔接 | 角色 | 场景 |',
+        '|---|---|---|---|---|---|---|---|---|---|---|',
+        '| 1 | 夜街 | 无 | 中景 | 固定 | 5 | 是 |  | 硬切 | 林晚秋 | 场景卡·走廊 |',
+        '| 2 | 走廊 | 无 | 中景 | 固定 | 5 | 是 |  | 硬切 | 林晚秋 | 场景卡·走廊 |',
+        '| 3 | 走廊里接着走 | 无 | 中景 | 固定 | 4 | 否 |  | 接尾帧 | 林晚秋 | 场景卡·走廊 |',
       ].join('\n'),
       aspect: '16:9',
       tier: 'default',
@@ -261,6 +261,14 @@ describe('storyboard.materialize · 衔接=硬切', () => {
       label: '角色卡·林晚秋',
       position: { x: 0, y: 0 },
       data: {},
+    } as never);
+    // 新场景一致性门要求：跨镜复用的空间必须先有场景卡（硬切也适用）。
+    store.__snapshot.nodes.push({
+      id: 'scene-1',
+      kind: 'image-gen',
+      label: '场景卡·走廊',
+      position: { x: 0, y: 0 },
+      data: { resultPath: '/tmp/corridor.png' },
     } as never);
     const res = await h.call('storyboard.materialize', { nodeId: 'sb-1' }, ctx);
     expect(res.ok).toBe(true);
