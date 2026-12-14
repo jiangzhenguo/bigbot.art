@@ -273,7 +273,7 @@ describe('shot 的「+」弹层可见类型(不含图片编辑,含视频裁切�
     //  - 新增「音频参考」:视频 → 音频参考节点,抽音轨喂给它(2026-10-08)
     //  - 新增「视频配音」:成片 → CosyVoice3 配音(2026-11)
     expect(visible(shot()).sort()).toEqual(
-      ['视频增强', '镜头（视频）', '视频裁切取帧', '音频参考', '视频配音', '时间线 / 剪辑'].sort(),
+      ['视频增强', '镜头（视频）', '视频裁切取帧', '音频参考', '视频配音', '深度灰度', '时间线 / 剪辑'].sort(),
     );
   });
 
@@ -385,7 +385,7 @@ describe('timeline 的「+」弹层按视频源列下游(2026-10)', () => {
 
   it('列出视频类下游:镜头 / 视频增强 / 视频裁切取帧 / 音频参考 / 视频配音 / 时间线(+文档)', () => {
     expect(visible(tl()).sort()).toEqual(
-      ['镜头（视频）', '视频增强', '视频裁切取帧', '音频参考', '视频配音', '时间线 / 剪辑', '提示词 / 文档'].sort(),
+      ['镜头（视频）', '视频增强', '视频裁切取帧', '音频参考', '视频配音', '深度灰度', '时间线 / 剪辑', '提示词 / 文档'].sort(),
     );
   });
 
@@ -404,5 +404,39 @@ describe('timeline 的「+」弹层按视频源列下游(2026-10)', () => {
     expect(resolvePort(tl(), 'vupscale')?.port).toBe('input');
     expect(resolvePort(tl(), 'audio')?.port).toBe('input-audio');
     expect(resolvePort(tl(), 'timeline')?.port).toBe('clip');
+  });
+});
+
+describe('video-depth 连接器', () => {
+  const gray = (id = 'g'): CanvasNode =>
+    ({ id, title: '深度灰度', w: 200, x: 0, y: 0, kind: 'video-depth', data: { resultPath: '/out/g.mp4' } }) as CanvasNode;
+  const src = (kind: string, id: string): CanvasNode =>
+    ({ id, title: id, w: 200, x: 0, y: 0, kind: kind as CanvasNode['kind'], data: { resultPath: `/out/${id}.mp4` } }) as CanvasNode;
+
+  it('shot / timeline / video-upscale / video-dub / video-depth → gray 都是 input-video', () => {
+    for (const kind of ['shot', 'timeline', 'video-upscale', 'video-dub', 'video-depth'] as const) {
+      expect(resolvePort(src(kind, kind), 'depth')?.port, kind).toBe('input-video');
+      expect(resolvePort(src(kind, kind), 'video-depth')?.port, kind).toBe('input-video');
+    }
+  });
+
+  it('视频 asset 可连灰度;图片/音频 asset 不可连', () => {
+    const video = { ...src('asset', 'av'), data: { mediaType: 'video', assetId: 'a-v' } } as CanvasNode;
+    const image = { ...src('asset', 'ai'), data: { mediaType: 'image', assetId: 'a-i' } } as CanvasNode;
+    const audio = { ...src('asset', 'aa'), data: { mediaType: 'audio', assetId: 'a-a' } } as CanvasNode;
+    expect(resolvePort(video, 'depth')?.port).toBe('input-video');
+    expect(hasConnector(image, 'depth')).toBe(false);
+    expect(hasConnector(audio, 'depth')).toBe(false);
+  });
+
+  it('灰度产物按视频派生:ref-video/ref-audio,没有 first-frame', () => {
+    const opts = resolvePortOptions(gray(), 'shot');
+    expect(opts.map((o) => o.port)).toEqual(['ref-video', 'ref-audio']);
+    expect(resolvePort(gray(), 'grab')?.port).toBe('input-video');
+    expect(resolvePort(gray(), 'vupscale')?.port).toBe('input');
+    expect(resolvePort(gray(), 'audio')?.port).toBe('input-audio');
+    expect(resolvePort(gray(), 'dub')?.port).toBe('input-video');
+    expect(resolvePort(gray(), 'timeline')?.port).toBe('clip');
+    expect(hasConnector(gray(), 'edit')).toBe(false);
   });
 });

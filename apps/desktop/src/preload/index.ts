@@ -153,6 +153,8 @@ const api: BigBotArtApi = {
     ipcRenderer.invoke(ch('splitImage'), input),
   // 🆕 视频增强(超分 + 合修脸):分钟级长任务,产物落 outputs/video-post/
   videoUpscale: (input) => ipcRenderer.invoke(ch('videoUpscale'), input),
+  // 深度灰度:Depth Anything V2,产物落 outputs/depth/,进度走 video-post-progress
+  videoDepth: (input) => ipcRenderer.invoke(ch('videoDepth'), input),
   videoPostProbe: () => ipcRenderer.invoke(ch('videoPostProbe')),
   videoPostRunning: () => ipcRenderer.invoke(ch('videoPostRunning')),
   videoPostLastProgress: () => ipcRenderer.invoke(ch('videoPostLastProgress')),
@@ -197,6 +199,7 @@ const api: BigBotArtApi = {
     ipcRenderer.on(ch('onStyleModelProgress'), listener);
     return () => ipcRenderer.removeListener('style-model-progress', listener);
   },
+  translatePrompt: (input) => ipcRenderer.invoke(ch('translatePrompt'), input),
   llmLocalModels: (kind: 'lmstudio' | 'ollama' | 'pimlx') => ipcRenderer.invoke(ch('llmLocalModels'), kind),
   llmLoadModel: (kind: 'lmstudio' | 'ollama' | 'pimlx', modelId: string) =>
     ipcRenderer.invoke(ch('llmLoadModel'), kind, modelId),

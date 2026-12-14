@@ -545,3 +545,41 @@ describe('入边派发 · video-dub / tts-gen', () => {
     expect(shot.refs).toEqual([{ path: '/tmp/out/dubbed.mp4', role: 'ref-video', auto: true }]);
   });
 });
+
+describe('入边派发 · video-depth', () => {
+  it('shot / 视频 asset / timeline / video-upscale / video-dub / video-depth → gray 写入 inputVideoFrom', () => {
+    const sources = [
+      node('s1', 'shot', { resultPath: '/out/s.mp4' }),
+      node('a1', 'asset', { mediaType: 'video', assetId: 'asset-v' }),
+      node('t1', 'timeline', { resultPath: '/out/t.mp4' }),
+      node('u1', 'video-upscale', { resultPath: '/out/u.mp4' }),
+      node('d1', 'video-dub', { resultPath: '/out/d.mp4' }),
+      node('g0', 'video-depth', { resultPath: '/out/g0.mp4' }),
+    ];
+    for (const src of sources) {
+      const nodes = [src, node('g1', 'video-depth')];
+      const edges: Edge[] = [{ from: src.id, to: 'g1', cls: '', label: 'input-video' }];
+      const { nextNodes } = computeEdgeDerivations(nodes, edges);
+      const data = nextNodes.find((n) => n.id === 'g1')!.data as { inputVideoFrom?: { nodeId: string } };
+      expect(data.inputVideoFrom?.nodeId, src.kind).toBe(src.id);
+    }
+  });
+
+  it('删边即撤销 inputVideoFrom', () => {
+    const nodes = [node('g1', 'video-depth', { inputVideoFrom: { nodeId: 's1' } })];
+    const { nextNodes } = computeEdgeDerivations(nodes, []);
+    const data = nextNodes.find((n) => n.id === 'g1')!.data as { inputVideoFrom?: unknown };
+    expect(data.inputVideoFrom).toBeUndefined();
+  });
+
+  it('灰度产物仍按视频派发到 shot ref-video', () => {
+    const nodes = [
+      node('g1', 'video-depth', { resultPath: '/out/gray.mp4' }),
+      node('s1', 'shot', { mode: 'text2video', refs: [] }),
+    ];
+    const edges: Edge[] = [{ from: 'g1', to: 's1', cls: '', label: 'ref-video' }];
+    const { nextNodes } = computeEdgeDerivations(nodes, edges);
+    const shot = nextNodes.find((n) => n.id === 's1')!.data as { refs?: Array<{ path?: string; role?: string }> };
+    expect(shot.refs).toEqual([{ path: '/out/gray.mp4', role: 'ref-video', auto: true }]);
+  });
+});

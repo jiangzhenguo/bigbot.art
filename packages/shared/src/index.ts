@@ -294,6 +294,12 @@ export interface BigBotArtApi {
    *  video-upscale 节点用;长任务(每帧 1.2-1.5s),产物落 outputs/video-post/。
    *  ⚠️ 这是**阻塞式**长任务:要显示进度必须同时订阅 onVideoPostProgress(否则 10+ 分钟内 UI 无反馈)。 */
   videoUpscale(input: import('./domain').VideoUpscaleRequest): Promise<import('./domain').VideoUpscaleResult>;
+  /**
+   * 深度灰度:Depth Anything V2 逐帧相对深度(近亮远暗,非米制、非去色)。
+   * video-depth 节点用。产物落 outputs/depth/,经 onVideoPostProgress 报进度。
+   * 缺本地模型时返回准备命令,推理本身不联网。
+   */
+  videoDepth(input: import('./domain').VideoDepthRequest): Promise<import('./domain').VideoDepthResult>;
   /** 视频增强工具链探测:realesrgan / face_fix_video.py / venv / 权重是否就绪(检查器防呆提示) */
   videoPostProbe(): Promise<import('./domain').VideoPostTooling>;
   /** 🆕 视频增强阶段进度推送(主进程 push;长任务期间驱动节点 badge / 检查器进度文案)。
@@ -349,6 +355,12 @@ export interface BigBotArtApi {
    * 传空字符串表示清除。
    */
   relaySetPairingKey(key: string): Promise<{ ok: boolean; error?: string }>;
+  /** 图片提示词中英互译;使用项目级 LLM 覆盖,缺省回退全局设置。 */
+  translatePrompt(input: {
+    projectId?: string | null;
+    text: string;
+    direction: 'en-zh' | 'zh-en';
+  }): Promise<{ ok: true; text: string; model: string } | { ok: false; error: string }>;
   // LLM 来源(五档:lmstudio / ollama / pimlx / openai-compatible / cloud)
   /** 枚举本地运行时模型(仅支持工具调用的;含体积/显存预估/已加载标记) */
   llmLocalModels(kind: 'lmstudio' | 'ollama' | 'pimlx'): Promise<import('./domain').LocalRuntimeModels>;
@@ -364,14 +376,14 @@ export interface BigBotArtApi {
   credentialSet(providerId: string, apiKey: string): Promise<{ ok: boolean; error?: string }>;
   /** 删除供应商凭据 */
   credentialDelete(providerId: string): Promise<{ ok: boolean }>;
-  // h3 模型包管理 —— h3.c 不接受 --lora;加速包 = 蒸馏模型目录(-d)+ 4/8 步,风格包 = 风格 LoRA 离线融合目录 + 正常步数
+  // h3 模型包管理 —— 统一换 -d；新包为底模软链 + 运行时清单，旧离线融合目录兼容
   /** 列出已安装的模型包(主进程回填 exists 目录校验;设置页列表用) */
   accelList(): Promise<import('./domain').AccelPack[]>;
   /** 桌面原生选择器：直接选择已构建模型目录或本地 .safetensors LoRA。 */
   accelPickSource(source: 'directory' | 'lora'): Promise<{ ok: true; path: string; name: string } | { ok: false; canceled?: boolean; error?: string }>;
   /** 安装模型包:校验目录存在且含至少一个 h3 变体后登记入 settings.accelPacks;kind 缺省 accel */
   accelInstall(input: { name: string; path: string; steps?: number; kind?: import('./domain').AccelPackKind }): Promise<{ ok: boolean; packs?: import('./domain').AccelPack[]; error?: string }>;
-  /** 单个本地 LoRA 离线融合为全新模型目录，成功后才登记；长任务可经 styleModelCancel 取消。 */
+  /** 单个本地 LoRA 生成软链 + 运行时清单目录，成功后才登记；下载/复制可经 styleModelCancel 取消。 */
   accelInstallLora(input: import('./style-model').LocalLoraInstallInput): Promise<{ ok: boolean; packs?: import('./domain').AccelPack[]; error?: string; outDir?: string }>;
   /** 删除登记(只注销,不删磁盘) */
   accelRemove(id: string): Promise<{ ok: boolean; packs?: import('./domain').AccelPack[]; error?: string }>;
@@ -392,12 +404,12 @@ export interface BigBotArtApi {
    * 避免两个建 shot 入口各写一份「选哪个包」的判断而分叉。
    */
   accelDefaultShotConfig(): Promise<{ enabled: true; packId: string; steps: number } | null>;
-  // 风格模型包(mystic 等)下载 + 融合构建 —— LoRA 下载到本地后用 merge_lora_h3.py 离线融合进基础模型副本
-  /** 风格包构建状态:LoRA 文件 / 基础模型 / 融合脚本 / 产物目录各自就绪情况 */
+  // 风格模型包(mystic 等)下载 + 运行时清单构建 —— 底模软链 + 分区 lora.txt
+  /** 构建状态:LoRA 文件 / 基础模型 / 清单包或旧烘培产物各自就绪情况 */
   styleModelStatus(packId: string): Promise<import('./style-model').StyleModelStatus>;
-  /** 执行下载 + 融合构建(长任务;进度经 onStyleModelProgress 推送;防重入) */
+  /** 执行下载 + 清单构建(进度经 onStyleModelProgress 推送;防重入) */
   styleModelBuild(packId: string): Promise<{ ok: boolean; error?: string }>;
-  /** 取消进行中的构建(杀当前子进程;半成品目录保留,重跑会先清 transformer 保证幂等) */
+  /** 取消下载/复制;半成品保留,重跑会替换产物软链并覆盖清单 */
   styleModelCancel(): Promise<{ ok: boolean }>;
   /** 订阅风格包构建进度;返回退订函数 */
   onStyleModelProgress(cb: (ev: import('./style-model').StyleModelProgress) => void): () => void;
@@ -522,3 +534,4 @@ export * from './opencode-go.js';
 export * from './node-plugin.js';
 export * from './tts-voice.js';
 export * from './bridge.js';
+export * from './prompt-translation.js';

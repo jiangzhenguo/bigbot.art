@@ -1,5 +1,5 @@
 import type { BridgeJob } from '@bigbotart/shared';
-import { formatRelativeTime, KIND_META, STATUS_LABEL, titleOf } from './model';
+import { formatRelativeTime, KIND_META, SOURCE_LABEL, STATUS_LABEL, titleOf } from './model';
 import { JobThumbnail } from './JobMedia';
 import type { DshJobAction } from './useDshResources';
 
@@ -30,6 +30,7 @@ export function JobCard({ job, selected, now, busyAction, onSelect, onAction }: 
           <span className="dsh-job-title">{titleOf(job)}</span>
           <span className="dsh-job-sub">{job.stage || STATUS_LABEL[job.status]}</span>
           <span className="dsh-job-meta">
+            <span className="dsh-badge">{SOURCE_LABEL[job.source]}</span>
             <span className="dsh-badge">{kind.badge}</span>
             <span className={`dsh-badge ${job.status}`}>{STATUS_LABEL[job.status]}</span>
             {job.status === 'running' ? <span className="dsh-job-pct">{progress}%</span> : null}

@@ -3,6 +3,8 @@
  * 期望值按 h3 --image 的 CLI 事实写死,不从实现里反推。
  */
 import { describe, expect, it } from 'vitest';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   H3_IMAGE_DEFAULT_BINARY,
@@ -121,6 +123,29 @@ describe('buildH3ImageArgs', () => {
     expect(() => buildH3ImageArgs({ ...base, refImages: [''] })).toThrow(/路径缺失/);
     expect(() => buildH3ImageArgs({ ...base, prompt: '   ' })).toThrow(/prompt 不能为空/);
     expect(() => buildH3ImageArgs({ ...base, seed: 1.5 })).toThrow(/seed/);
+  });
+
+  it('根目录运行时清单保持默认 SSD，仅 resident=true 才补 --image-resident；双融合仍拒绝', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'bbart-h3-image-command-lora-'));
+    try {
+      const modelDir = join(tmp, 'image-pack');
+      mkdirSync(modelDir, { recursive: true });
+      expect(buildH3ImageArgs({ ...base, modelDir })).not.toContain('--image-resident');
+      writeFileSync(join(modelDir, 'lora.txt'), '/tmp/image.safetensors:1.0\n');
+      const args = buildH3ImageArgs({ ...base, modelDir });
+      expect(args[0]).toBe('--image');
+      expect(args).not.toContain('--image-resident');
+      expect(args).not.toContain('--ssd-streaming');
+      expect(buildH3ImageArgs({ ...base, modelDir, resident: true }).slice(0, 2)).toEqual([
+        '--image',
+        '--image-resident',
+      ]);
+      mkdirSync(join(modelDir, 'transformer'), { recursive: true });
+      writeFileSync(join(modelDir, 'transformer', '.lora_manifest.json'), '{}');
+      expect(() => buildH3ImageArgs({ ...base, modelDir })).toThrow(/融合两次|烘培/);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });
 

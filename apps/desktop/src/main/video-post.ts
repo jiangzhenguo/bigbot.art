@@ -13,16 +13,22 @@
  *   - 进度按阶段回调(拆帧/超分/修脸/拼回),驱动节点 badge。
  *
  * 产物落 ${OUTPUTS_DIR}/video-post/(bba-output 协议可读)。
+ * 同文件还放 video-depth(Depth Anything V2 逐帧相对深度):共用这条串行链、
+ * 取消和 video-post-progress。深度产物落 ${OUTPUTS_DIR}/depth/。
  * R2 红线:不加载 h3、不读 BIGBOTART_DRYRUN。Real-ESRGAN 是本地后处理;
  * SeedVR2 会经 mlxgen 加载 MLX 超分模型(用户点运行才启动),同样不在后台自动跑。
+ * 深度推理同样只在用户提交时启动;缺模型不自动下载。
  */
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
 import { mkdirSync, existsSync, copyFileSync, unlinkSync, rmSync, readdirSync, statSync } from 'node:fs';
-import { join, basename, extname } from 'node:path';
+import { join, basename, extname, dirname, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
 import type {
   VideoUpscaleRequest,
   VideoUpscaleResult,
+  VideoDepthRequest,
+  VideoDepthResult,
   VideoPostTooling,
   VideoPostProgressEvent,
 } from '@bigbotart/shared';
@@ -590,7 +596,7 @@ export type VideoPostProgress = Omit<VideoPostProgressEvent, 'nodeId'>;
 
 /** 阶段权重(按耗时占比给整体进度加权;粗估即可,目的是跨阶段单调递增) */
 export interface VideoPostStagePlanItem {
-  kind: 'deblock' | 'superres' | 'seedvr' | 'facefix';
+  kind: 'deblock' | 'superres' | 'seedvr' | 'facefix' | 'depth-load' | 'depth-est' | 'depth-mux';
   label: string;
   weight: number;
 }
@@ -1147,21 +1153,23 @@ function runChild(
     let errAcc = '';
     // onLine:按行切分(stdout 与 stderr 都要 —— 脚本的进度走 stdout,报错走 stderr)
     if (onLine) {
-      let buf = '';
-      const feed = (d: Buffer): void => {
-        buf += d.toString();
-        let nl = buf.indexOf('\n');
-        while (nl >= 0) {
-          const line = buf.slice(0, nl).trim();
-          if (line) onLine(line);
-          buf = buf.slice(nl + 1);
-          nl = buf.indexOf('\n');
-        }
-        // 防止无换行的超长输出撑爆缓冲
-        if (buf.length > 8192) buf = buf.slice(-1024);
+      const attach = (stream: NodeJS.ReadableStream | null): void => {
+        if (!stream) return;
+        let buf = '';
+        stream.on('data', (d: Buffer) => {
+          buf += d.toString();
+          let nl = buf.indexOf('\n');
+          while (nl >= 0) {
+            const line = buf.slice(0, nl).trim();
+            if (line) onLine(line);
+            buf = buf.slice(nl + 1);
+            nl = buf.indexOf('\n');
+          }
+          if (buf.length > 8192) buf = buf.slice(-1024);
+        });
       };
-      child.stdout?.on('data', feed);
-      child.stderr?.on('data', feed);
+      attach(child.stdout);
+      attach(child.stderr);
     }
     // 只留尾部 8KB,避免长任务(逐帧打印)把内存吃满
     child.stderr?.on('data', (d: Buffer) => {
@@ -1229,4 +1237,278 @@ export function videoPostTarget(inputPath: string, outputName?: string, stamp = 
   const base = basename(inputPath, extname(inputPath)) || 'video';
   const prefix = String(outputName ?? base).replace(/[/\\]/g, '_');
   return join(VIDEO_POST_DIR, `${prefix}-post-${stamp}.mp4`);
+}
+
+/* ── 深度灰度(video-depth):Depth Anything V2 逐帧相对深度 ──
+   近处亮、远处暗,不是 hue 去色。与 video-upscale 共用 postChain / 取消 / 进度事件。
+   正常推理 HF_HUB_OFFLINE=1;只有 --prepare 允许联网。 */
+
+export const DEPTH_MODEL_DEFAULT = 'depth-anything/Depth-Anything-V2-Small-hf';
+
+const DEPTH_DIR = join(OUTPUTS_DIR, 'depth');
+
+export function depthModelId(): string {
+  return process.env.BIGBOTART_DEPTH_MODEL?.trim() || DEPTH_MODEL_DEFAULT;
+}
+
+export function depthPython(): string {
+  return process.env.BIGBOTART_DEPTH_PYTHON?.trim() || TOOL_PATHS.python;
+}
+
+/** 脚本默认相对本模块 ../../resources/depth_video.py。打包后改读 asarUnpack 副本。 */
+export function depthScriptPath(): string {
+  const override = process.env.BIGBOTART_DEPTH_SCRIPT?.trim();
+  if (override) return override;
+  const here = dirname(fileURLToPath(import.meta.url));
+  const packed = join(here, '../../resources/depth_video.py');
+  const unpacked = packed.replace(`${sep}app.asar${sep}`, `${sep}app.asar.unpacked${sep}`);
+  if (unpacked !== packed && existsSync(unpacked)) return unpacked;
+  return packed;
+}
+
+export interface DepthSpawn {
+  cmd: string;
+  args: string[];
+  env: Record<string, string>;
+}
+
+export function buildDepthSpawn(opts: {
+  inputPath: string;
+  outputPath: string;
+  device?: 'mps' | 'cpu';
+  model?: string;
+  python?: string;
+  script?: string;
+  prepare?: boolean;
+}): DepthSpawn {
+  const model = opts.model ?? depthModelId();
+  const device = opts.device === 'cpu' ? 'cpu' : 'mps';
+  const args = [
+    opts.script ?? depthScriptPath(),
+    '--input', opts.inputPath,
+    '--output', opts.outputPath,
+    '--model', model,
+    '--device', device,
+  ];
+  if (opts.prepare) args.push('--prepare');
+  const env: Record<string, string> = {};
+  if (!opts.prepare) {
+    env.HF_HUB_OFFLINE = '1';
+    env.TRANSFORMERS_OFFLINE = '1';
+  }
+  return { cmd: opts.python ?? depthPython(), args, env };
+}
+
+export interface DepthEvent {
+  event: string;
+  done?: number;
+  total?: number;
+  error?: string;
+  path?: string;
+}
+
+export function parseDepthEvent(line: string): DepthEvent | null {
+  const text = line.trim();
+  if (!text.startsWith('{')) return null;
+  try {
+    const j = JSON.parse(text) as Record<string, unknown>;
+    const event = typeof j.event === 'string' ? j.event : '';
+    if (!event) return null;
+    const done = Number(j.done);
+    const total = Number(j.total);
+    return {
+      event,
+      done: Number.isFinite(done) ? done : undefined,
+      total: Number.isFinite(total) ? total : undefined,
+      error: typeof j.error === 'string' ? j.error : undefined,
+      path: typeof j.path === 'string' ? j.path : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function depthPrepareHint(model = depthModelId()): string {
+  const py = depthPython();
+  const script = depthScriptPath();
+  return (
+    `深度模型未就绪(${model})。推理不会自动下载,请先准备(唯一联网步骤):\n` +
+    `${py} ${script} --prepare --model ${model}\n` +
+    `官方源超时时用镜像:\n` +
+    `HF_ENDPOINT=https://hf-mirror.com ${py} ${script} --prepare --model ${model}\n` +
+    `若还缺 transformers,装进超分 venv:\n` +
+    `uv pip install --python ${py} 'transformers>=4.45' huggingface_hub`
+  );
+}
+
+export interface DepthTooling {
+  ready: boolean;
+  missing: string[];
+  model: string;
+  pythonPath?: string;
+  scriptPath?: string;
+  hint?: string;
+}
+
+/** 不加载大模型。Python/脚本缺失直接返回;否则跑脚本 --probe。 */
+export function probeDepthTooling(): DepthTooling {
+  const model = depthModelId();
+  const py = depthPython();
+  const script = depthScriptPath();
+  const missing: string[] = [];
+  if (!existsSync(py)) missing.push(`Python 不存在(${py})`);
+  if (!existsSync(script)) missing.push(`深度脚本不存在(${script})`);
+  if (missing.length > 0) {
+    return { ready: false, missing, model, hint: depthPrepareHint(model) };
+  }
+  try {
+    const out = execFileSync(py, [script, '--probe', '--model', model], {
+      encoding: 'utf-8',
+      timeout: 20000,
+      env: { ...process.env, HF_HUB_OFFLINE: '1', TRANSFORMERS_OFFLINE: '1' },
+    });
+    const line = out.trim().split('\n').filter(Boolean).pop() ?? '{}';
+    const j = JSON.parse(line) as { ready?: boolean; missing?: string[] };
+    const miss = Array.isArray(j.missing) ? j.missing.map(String) : [];
+    const ready = j.ready === true && miss.length === 0;
+    return {
+      ready,
+      missing: miss,
+      model,
+      pythonPath: py,
+      scriptPath: script,
+      hint: ready ? undefined : depthPrepareHint(model),
+    };
+  } catch (e) {
+    return {
+      ready: false,
+      missing: [`深度探测失败:${(e as Error).message}`],
+      model,
+      pythonPath: py,
+      scriptPath: script,
+      hint: depthPrepareHint(model),
+    };
+  }
+}
+
+/** 提交前输入校验(空路径 / 不存在 / 白名单外)。不碰模型。 */
+export function depthInputIssue(inputPath: string, roots: string[] = ffmpegReadRoots()): string | null {
+  if (!inputPath) return '输入视频路径为空';
+  if (!existsSync(inputPath)) return `输入视频不存在:${inputPath}`;
+  if (!roots.some((r) => isUnderRoot(inputPath, r))) {
+    return '视频不在允许目录(产物/资产/项目目录),拒绝处理';
+  }
+  return null;
+}
+
+/** 输出路径:<产物目录>/depth/<源名>-depth-<时间戳>.mp4 */
+export function videoDepthTarget(inputPath: string, stamp = Date.now()): string {
+  const base = basename(inputPath, extname(inputPath)) || 'video';
+  const prefix = base.replace(/[/\\]/g, '_');
+  return join(DEPTH_DIR, `${prefix}-depth-${stamp}.mp4`);
+}
+
+export function videoDepth(
+  req: VideoDepthRequest,
+  opts: VideoPostOptions = {},
+): Promise<VideoDepthResult> {
+  const nodeId = String(req.nodeId ?? '');
+  if (nodeId && runControllers.has(nodeId)) {
+    return Promise.resolve({ ok: false, error: '该节点正在深度估计中,请等待当前任务完成或先取消' });
+  }
+  const ac = new AbortController();
+  if (opts.signal) {
+    if (opts.signal.aborted) ac.abort();
+    else opts.signal.addEventListener('abort', () => ac.abort(), { once: true });
+  }
+  const key = nodeId || `__depth-${Date.now()}`;
+  trackRun(key, ac);
+  const run = postChain.then(() => doVideoDepth(req, { ...opts, signal: ac.signal }));
+  postChain = run.catch(() => undefined);
+  return run.finally(() => {
+    untrackRun(key, ac);
+    if (nodeId) {
+      runningRuns.delete(nodeId);
+      if (lastProgress?.nodeId === nodeId) lastProgress = null;
+    }
+  });
+}
+
+async function doVideoDepth(req: VideoDepthRequest, opts: VideoPostOptions): Promise<VideoDepthResult> {
+  const started = Date.now();
+  const inputPath = String(req.inputPath ?? '');
+  const runNodeId = String(req.nodeId ?? '');
+  const device = req.device === 'cpu' ? 'cpu' : 'mps';
+  if (runNodeId) {
+    runningRuns.set(runNodeId, { nodeId: runNodeId, startedAt: new Date().toISOString(), stage: '准备中' });
+  }
+  const inputErr = depthInputIssue(inputPath);
+  if (inputErr) return { ok: false, error: inputErr };
+  const tooling = probeDepthTooling();
+  if (!tooling.ready) {
+    return { ok: false, error: tooling.hint ?? depthPrepareHint(tooling.model) };
+  }
+  if (opts.signal?.aborted) return { ok: false, error: '已取消' };
+  try {
+    mkdirSync(DEPTH_DIR, { recursive: true });
+  } catch (e) {
+    return { ok: false, error: `无法创建深度产物目录:${(e as Error).message}` };
+  }
+  const finalPath = videoDepthTarget(inputPath);
+  const plan: VideoPostStagePlanItem[] = [
+    { kind: 'depth-load', label: '加载深度模型', weight: 10 },
+    { kind: 'depth-est', label: '深度估计', weight: 80 },
+    { kind: 'depth-mux', label: '封装音轨', weight: 10 },
+  ];
+  const totalWeight = plan.reduce((a, x) => a + x.weight, 0) || 1;
+  const emitProgress = (ev: VideoPostProgress): void => {
+    if (runNodeId) {
+      const cur = runningRuns.get(runNodeId);
+      if (cur) cur.stage = ev.stageLabel;
+      lastProgress = { nodeId: runNodeId, stageLabel: ev.stageLabel, detail: ev.detail };
+    }
+    opts.onProgress?.(ev);
+  };
+  const tracker = new ProgressTracker(plan, emitProgress, totalWeight);
+  const stageIndex: Record<string, number> = { loading: 0, frames: 1, mux: 2 };
+  let scriptError = '';
+  const onLine = (line: string): void => {
+    const ev = parseDepthEvent(line);
+    if (!ev) return;
+    if (ev.event === 'failed' && ev.error) scriptError = ev.error;
+    const idx = stageIndex[ev.event];
+    if (idx == null) return;
+    const label = plan[idx]!.label;
+    const within = ev.event === 'frames' && ev.total && ev.total > 0 && ev.done != null
+      ? Math.min(1, ev.done / ev.total)
+      : ev.event === 'loading' ? 0.2 : ev.event === 'mux' ? 0.4 : undefined;
+    const detail = ev.event === 'frames' && ev.done != null
+      ? `${ev.done}/${ev.total ?? '?'} 帧`
+      : ev.event === 'loading' ? '加载 Depth Anything V2' : '封装音轨';
+    tracker.report({
+      stageLabel: label,
+      detail,
+      overallHint: within == null ? tracker.currentOverall() : tracker.overallAt(idx, within),
+      stageProgress: within,
+      stagesDone: idx,
+    });
+  };
+  const spawnInfo = buildDepthSpawn({ inputPath, outputPath: finalPath, device, model: tooling.model });
+  const r = await runChild(spawnInfo.cmd, spawnInfo.args, opts.signal, spawnInfo.env, undefined, onLine);
+  if (!r.ok) {
+    if ((r.error ?? '').includes('已取消') || opts.signal?.aborted) return { ok: false, error: '已取消' };
+    return { ok: false, error: scriptError || r.error || '深度估计失败' };
+  }
+  if (opts.signal?.aborted) return { ok: false, error: '已取消' };
+  if (!existsSync(finalPath) || statSync(finalPath).size <= 0) {
+    return { ok: false, error: '深度脚本已退出但没有写出非空视频' };
+  }
+  tracker.finish('完成', '深度视频已写出');
+  const size = safeSize(finalPath);
+  return {
+    ok: true,
+    path: finalPath,
+    ...size,
+    elapsedSec: Math.round((Date.now() - started) / 1000),
+  };
 }

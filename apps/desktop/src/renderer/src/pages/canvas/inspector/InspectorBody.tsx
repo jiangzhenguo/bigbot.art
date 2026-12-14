@@ -903,6 +903,106 @@ export function InspectorBody({
         </div>
       );
     }
+    case 'video-depth': {
+      const inputAssetId = String(d.inputAssetId ?? '');
+      const vFrom = d.inputVideoFrom as { nodeId?: string } | undefined;
+      const outPath = String(d.resultPath ?? '') || takeResults[node.id] || '';
+      const elapsed = Number(d.elapsedSec);
+      const device = d.device === 'cpu' ? 'cpu' : 'mps';
+      const srcVideo = (() => {
+        if (inputAssetId && assetCache[inputAssetId]) return assetCache[inputAssetId];
+        if (vFrom?.nodeId) {
+          const up = (nodes ?? []).find((x) => x.id === vFrom.nodeId);
+          const upData = (up?.data ?? {}) as Record<string, unknown>;
+          if (up?.kind === 'asset') {
+            const aid = String(upData.assetId ?? '');
+            if (aid && assetCache[aid]) return assetCache[aid];
+          }
+          return String(upData.resultPath ?? '') || null;
+        }
+        return null;
+      })();
+      const srcLabel = vFrom?.nodeId
+        ? (nodes ?? []).find((x) => x.id === vFrom.nodeId)?.title ?? vFrom.nodeId
+        : inputAssetId
+          ? `资产 ${inputAssetId.slice(0, 8)}`
+          : '';
+      const previewPath = outPath || srcVideo || '';
+      return (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {node.progress ? (
+            <div className="vpost-progress" data-od-id="depth-progress">
+              <div className="row1">
+                <span className="spin"></span>
+                {node.progress.stage ? <span className="vp-stage">{node.progress.stage}</span> : null}
+                <span>{node.progress.text}</span>
+                {node.progress.pct !== undefined ? (
+                  <span className="vp-pct">{Math.round(node.progress.pct * 100)}%</span>
+                ) : null}
+              </div>
+              <span className={`pbar${node.progress.indet ? ' indet' : ''}`}>
+                {node.progress.indet ? (
+                  <i></i>
+                ) : (
+                  <i className="fill" style={{ width: `${Math.round((node.progress.pct ?? 0) * 100)}%` }}></i>
+                )}
+              </span>
+              <VideoPostCancelButton nodeId={node.id} toastMsg={toastMsg} />
+            </div>
+          ) : null}
+          {previewPath ? (
+            <div>
+              <Lbl>{outPath ? '输出视频' : '源视频'}</Lbl>
+              <video
+                src={previewUrlOf(previewPath) ?? ''}
+                controls
+                muted
+                preload="metadata"
+                style={{ width: '100%', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-soft)', background: 'var(--media-bg)' }}
+              />
+              {outPath ? (
+                <div style={{ marginTop: 8 }}>
+                  <SaveToLibraryButton
+                    projectId={projectId}
+                    items={[{ nodeId: node.id, path: outPath, name: node.title }]}
+                    toastMsg={toastMsg}
+                    onSaved={onRefreshAssets}
+                  />
+                </div>
+              ) : null}
+            </div>
+          ) : (
+            <div className="mut" style={{ fontSize: 11 }}>
+              连一个镜头、视频增强、时间线成片、视频配音或视频素材(input-video),或在下面填 Asset ID
+            </div>
+          )}
+          <TextAreaField label="输入视频 Asset ID(与连线二选一,连线优先)" value={inputAssetId} rows={1} placeholder="asset-…" onChange={(v) => setData({ inputAssetId: v })} />
+          <div>
+            <Lbl>设备</Lbl>
+            <div className="row g6">
+              {(['mps', 'cpu'] as const).map((dev) => (
+                <span key={dev} className={`chip${device === dev ? ' on' : ''}`} onClick={() => setData({ device: dev })}>
+                  {dev === 'mps' ? 'MPS' : 'CPU'}
+                </span>
+              ))}
+            </div>
+          </div>
+          <div className="mut" style={{ fontSize: 11 }}>
+            {srcLabel ? `已连接 · ${srcLabel}` : '尚未连接输入视频'}
+            {Number.isFinite(elapsed) && elapsed > 0 ? ` · 上次 ${elapsed}s` : ''}
+          </div>
+          <KVSection
+            rows={[
+              ['模型', 'Depth Anything V2 Small · 近亮远暗 · 相对深度(非米制)'],
+              ['画面', '逐帧深度,保留帧率与分辨率'],
+              ['音轨', '有音轨则原样封装回去,无音轨也能完成'],
+              ['准备', '缺模型不会自动下载。首次执行:\n~/venvs/superres/bin/python …/resources/depth_video.py --prepare'],
+            ]}
+          />
+          <ImageTakeSection node={node} projectId={projectId} jobs={jobs} onSelectTake={selectImageTake} toastMsg={toastMsg} />
+        </div>
+      );
+    }
     case 'shot': {
       return (
         <ShotInspector

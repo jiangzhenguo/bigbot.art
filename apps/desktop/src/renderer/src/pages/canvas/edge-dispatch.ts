@@ -266,6 +266,7 @@ export function computeEdgeDerivations(nodes: CanvasNode[], edges: Edge[]): Edge
           'image-split': 'image',
           'frame-grab': 'image',
           'video-upscale': 'video',
+          'video-depth': 'video',
           'audio-ref': 'audio',
           asset: String(s.mediaType ?? ''),
         };
@@ -386,6 +387,13 @@ export function computeEdgeDerivations(nodes: CanvasNode[], edges: Edge[]): Edge
         // 输入**视频**端口 input-video:镜头成片 / 视频增强产物 / 视频素材(只收视频源)。
         // 这是「视频 → 图片」的唯一合法转换点:产物 PNG 再交给 image-edit/upscale/… 下游。
         if (src.kind === 'shot' || videoSource || src.kind === 'asset') {
+          videoFromPatch.set(e.to, { nodeId: e.from });
+        }
+        break;
+      }
+      case 'video-depth': {
+        // 输入视频(单值 input-video):镜头 / 视频增强 / 时间线 / 配音 / 深度链式 / 视频素材
+        if ((e.label ?? '') === 'input-video' && (src.kind === 'shot' || videoSource || src.kind === 'asset')) {
           videoFromPatch.set(e.to, { nodeId: e.from });
         }
         break;
@@ -540,8 +548,8 @@ export function computeEdgeDerivations(nodes: CanvasNode[], edges: Edge[]): Edge
       if (refs.length) data.refImageFrom = refs.map((id) => ({ nodeId: id }));
       else delete data.refImageFrom;
     }
-    // 视频输入端口(video-upscale / frame-grab / video-dub):与边同步,删除边即撤销
-    if (n.kind === 'video-upscale' || n.kind === 'frame-grab' || n.kind === 'video-dub') {
+    // 视频输入端口(video-upscale / frame-grab / video-dub / video-depth):与边同步,删除边即撤销
+    if (n.kind === 'video-upscale' || n.kind === 'frame-grab' || n.kind === 'video-dub' || n.kind === 'video-depth') {
       const target = videoFromPatch.get(n.id) ?? null;
       if (target) data.inputVideoFrom = target;
       else delete data.inputVideoFrom;

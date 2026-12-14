@@ -101,7 +101,7 @@ import {
   type CompleteH3Prompt,
 } from './h3-prompt';
 import { stitchImages, splitImage } from './stitch';
-import { videoUpscale, probeVideo, probeVideoPostTooling, normalizeVideoPost, checkToolingFor, planVideoPostStages, estimateVideoPostSeconds } from './video-post';
+import { videoUpscale, videoDepth, probeVideo, probeVideoPostTooling, normalizeVideoPost, checkToolingFor, planVideoPostStages, estimateVideoPostSeconds } from './video-post';
 import { synthesizeSpeech, estimateAudioSeconds, ensureSampleVoice } from './tts';
 import {
   placeMaterializeRows,
@@ -421,7 +421,7 @@ export function resolveNodeVideoPath(
 /**
  * 视频输入节点的单值视频输入:连线(input / input-video 端口)> data.inputVideoFrom(渲染层边派生)> data.inputAssetId(检查器手填)。
  * 与 resolveSingleImageInput 同口径(单值端口 + 逐级回退)。
- * 端口兼容两种:video-upscale 用 `input`,frame-grab(视频裁切取帧)用 `input-video`。
+ * 端口兼容两种:video-upscale 用 `input`,frame-grab / video-depth 用 `input-video`。
  */
 export function resolveSingleVideoInput(
   canvas: Pick<CanvasSnapshot, 'nodes' | 'edges'>,
@@ -1319,7 +1319,7 @@ export class ToolHandlers {
       if (isHiddenNodeKind(kind)) {
         return {
           ok: false,
-          result: `节点类型「${kind}」尚未实现,已下架不可创建:${HIDDEN_NODE_REASONS[kind] ?? '没有执行分支'}。请改用已实现的节点(document/storyboard/asset/image-gen/image-edit/image-upscale/image-crop/image-stitch/image-split/frame-grab/video-upscale/shot/timeline/audio-ref/video-dub/tts-gen)。`,
+          result: `节点类型「${kind}」尚未实现,已下架不可创建:${HIDDEN_NODE_REASONS[kind] ?? '没有执行分支'}。请改用已实现的节点(document/storyboard/asset/image-gen/image-edit/image-upscale/image-crop/image-stitch/image-split/frame-grab/video-upscale/video-depth/shot/timeline/audio-ref/video-dub/tts-gen)。`,
         };
       }
       if (!kind.startsWith('plugin:') && !NODE_KIND_GUIDE.some(([known]) => known === kind)) {
@@ -1965,7 +1965,7 @@ export class ToolHandlers {
           nodeId,
         };
       }
-      if (node.kind === 'image-crop' || node.kind === 'image-stitch' || node.kind === 'image-split' || node.kind === 'frame-grab' || node.kind === 'video-upscale') {
+      if (node.kind === 'image-crop' || node.kind === 'image-stitch' || node.kind === 'image-split' || node.kind === 'frame-grab' || node.kind === 'video-upscale' || node.kind === 'video-depth') {
         // 本地处理节点:不进渲染队列,主进程同步执行(ffmpeg 秒级;video-upscale 是分钟级长任务),产物回写 + 记 Take
         return this.runLocalImageNode(ctx, cur, node);
       }
@@ -2244,6 +2244,19 @@ export class ToolHandlers {
         // kind 透传给 provider:风格包 ETA 不打加速折扣(与 submit-render 同口径)
         submitParams.accel = { ...accelReq, kind: resolved.kind };
       }
+      // H3 Image LoRA:Agent 与画布 submit-render 同口径,解析为本次图片 -d;固定 6 步,不传 steps。
+      const imageLoraReq = submitParams.lora as { enabled?: boolean; packId?: string; modelDir?: string; name?: string } | undefined;
+      if (imageLoraReq?.enabled && isImage && imageProviderForModel(String(submitParams.model ?? '')) === 'h3image') {
+        const resolved = this.accel?.resolveImageLora(imageLoraReq) ?? null;
+        if (!resolved) {
+          return {
+            ok: false,
+            result: this.accel?.imageLoraUnavailableReason(imageLoraReq)
+              ?? '图片 LoRA 已启用但模型包库不可用 · 请关闭 data.lora,或先到设置页安装 H3 Image LoRA',
+          };
+        }
+        submitParams.modelDir = resolved.modelDir;
+      }
       /* ⚠️ 提交必须带全 projectId/canvasId/takeId,缺一个就会「生成成功但画布上什么都没有」
          (2026-09-28 真实事故):Agent 侧此前只传 provider/nodeId/slot/params/references,
          takeId 缺失 ⇒ 队列完成时 index.ts 的 onJobFinish 两个分支全落空(有 takeId 才 patch、
@@ -2306,8 +2319,9 @@ export class ToolHandlers {
         return { ok: true, result: '未安装 h3 模型包 · 请先到设置页「h3 模型包」安装;未开启时用常规档位生成' };
       }
       const lines = packs.map((p) => {
-        const kind = p.kind === 'style' ? '风格' : p.kind === 'style-accel' ? '风格加速' : '加速';
-        const parts = [`- ${p.id} [${p.name}](${kind})`, p.steps ? `steps=${p.steps}` : 'steps=默认'];
+        const isImage = p.domain === 'image' || p.targets?.includes('Image');
+        const kind = isImage ? '图片 LoRA' : p.kind === 'style' ? '风格' : p.kind === 'style-accel' ? '风格加速' : '加速';
+        const parts = [`- ${p.id} [${p.name}](${kind})`, isImage ? '固定 steps=6' : p.steps ? `steps=${p.steps}` : 'steps=默认'];
         if (p.default) parts.push('· 默认');
         if (p.exists === false) parts.push('· ⚠️ 目录缺失,不可用');
         return parts.join(' ');
@@ -2316,8 +2330,8 @@ export class ToolHandlers {
         ok: true,
         result:
           `已安装 h3 模型包:\n${lines.join('\n')}\n` +
-          `(镜头 data.accel={enabled:true, packId, steps} 启用;packId 用上面 id。` +
-          `加速包=蒸馏提速(4/8 步);风格包=画风融合(如 mystic,20/30 步,不提速);风格加速包=双融合(如 mystic-turbo,4/8 步提速且带画风)。三者互斥,一个镜头只能选一个包)`,
+          `(镜头 data.accel={enabled:true, packId, steps} 启用;H3 Image 图片节点用 data.lora={enabled:true,packId} 启用图片 LoRA;packId 用上面 id。` +
+          `加速包=蒸馏提速(4/6/8 步);风格包=画风融合(20/30 步,不提速);图片包只替换 -d 且固定 6 步。视频包与图片包互不混用)`,
       };
     },
 
@@ -3160,12 +3174,18 @@ export class ToolHandlers {
       this.store.saveCanvasSnapshot(cur);
     }
     /** Take 归档 + 产物回写 + 落盘(saveCanvasSnapshot 自带版本防护与写盘广播) */
-    const finish = (resultPath: string, params: Record<string, unknown>, extra?: Record<string, unknown>): void => {
+    const finish = (
+      resultPath: string,
+      params: Record<string, unknown>,
+      extra?: Record<string, unknown>,
+      takeExtra?: { elapsedSec?: number; durationSec?: number },
+    ): void => {
       const takeId = this.takes?.append(ctx.projectId, {
         shotNodeId: node.id,
         status: 'succeeded',
         resultPath,
         params,
+        ...(takeExtra ?? {}),
       }).id;
       node.data = {
         ...(node.data as Record<string, unknown>),
@@ -3179,6 +3199,33 @@ export class ToolHandlers {
     };
     try {
       if (node.kind === 'video-upscale') return await this.runVideoUpscale(ctx, cur, node, assetPath);
+      if (node.kind === 'video-depth') {
+        const srcVideo = resolveSingleVideoInput(cur, node, assetPath);
+        if (!srcVideo) {
+          return {
+            ok: false,
+            result: '深度灰度需要视频输入:把 镜头 / 视频增强 / 时间线成片 / 视频配音 / 视频素材(asset) 连到本节点(input-video 端口),或在检查器填输入视频 Asset ID',
+            nodeId: node.id,
+          };
+        }
+        const device = d.device === 'cpu' ? 'cpu' : 'mps';
+        const res = await videoDepth({ inputPath: srcVideo, nodeId: node.id, device });
+        if (!res.ok || !res.path) {
+          const cancelled = (res.error ?? '').includes('已取消');
+          return { ok: false, result: cancelled ? '深度估计已取消' : `深度估计失败:${res.error ?? '未知错误'}`, nodeId: node.id };
+        }
+        finish(
+          res.path,
+          { kind: 'video-depth', inputPath: srcVideo, device, elapsedSec: res.elapsedSec, durationSec: res.durationSec },
+          { elapsedSec: res.elapsedSec, durationSec: res.durationSec, width: res.width, height: res.height, device },
+          { elapsedSec: res.elapsedSec, durationSec: res.durationSec },
+        );
+        return {
+          ok: true,
+          result: `已生成深度灰度视频:${res.path}(近亮远暗的相对深度,${res.width ?? '?'}×${res.height ?? '?'},耗时 ${res.elapsedSec ?? '?'}s)。产物仍是视频,可接镜头参考、取帧、增强、配音或再估一次深度`,
+          nodeId: node.id,
+        };
+      }
       if (node.kind === 'image-crop') {
         const srcPath = resolveSingleImageInput(cur, node, assetPath);
         if (!srcPath) return { ok: false, result: '图片裁切需要输入图:把图片节点/asset 连到本节点(input 端口),或在检查器填输入图 Asset ID' };

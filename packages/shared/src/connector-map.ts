@@ -18,6 +18,7 @@ export const CONNECTOR_MAP: Record<string, Record<string, string>> = {
     //(直连会造出「shared 判定无可用端口」的裸边 ⇒ 节点不停闪烁,2026-09 事故)
     'frame-grab': 'input-video', // 从镜头成片裁切取帧 → 图片资源
     'video-upscale': 'input', // 镜头成片 → 视频增强(超分 + 修脸)
+    'video-depth': 'input-video', // 镜头成片 → 深度灰度(近亮远暗)
     // 🆕 镜头成片 → 视频配音(CosyVoice3:画面不动,只换/混音轨)
     'video-dub': 'input-video',
     // 🆕 视频 → 音频参考节点(2026-10-08):把成片的**内嵌音轨**抽出来喂给音频参考节点,
@@ -65,6 +66,7 @@ export const CONNECTOR_MAP: Record<string, Record<string, string>> = {
     'frame-grab': 'input-video', // 从增强成片取帧 → 图片资源
     'audio-ref': 'input-audio', // 增强成片的音轨 → 音频参考节点(同 shot → audio-ref)
     'video-dub': 'input-video', // 增强成片 → 配音(画面不动)
+    'video-depth': 'input-video', // 增强成片 → 深度
     timeline: 'clip', // 增强成片入轨
     'video-upscale': 'input', // 链式二次增强
   },
@@ -144,6 +146,19 @@ export const CONNECTOR_MAP: Record<string, Record<string, string>> = {
     'video-upscale': 'input',
     'audio-ref': 'input-audio',
     'video-dub': 'input-video',
+    'video-depth': 'input-video', // 配音成片 → 深度
+    timeline: 'clip',
+  },
+  /* 深度灰度(Depth Anything V2):逐帧相对深度,近亮远暗,保留帧率/分辨率/音轨。
+     产物与其它视频产物同口径,但不提供 first-frame(静帧须先 frame-grab)。
+     可再接一条 video-depth(链式允许)。 */
+  'video-depth': {
+    shot: 'ref-video/ref-audio',
+    'frame-grab': 'input-video',
+    'video-upscale': 'input',
+    'audio-ref': 'input-audio',
+    'video-dub': 'input-video',
+    'video-depth': 'input-video',
     timeline: 'clip',
   },
   /* 🆕 文生语音(CosyVoice3 tts,2026-11):文本 + 参考音色 → wav。
@@ -162,6 +177,7 @@ export const CONNECTOR_MAP: Record<string, Record<string, string>> = {
     'video-upscale': 'input', // 成片再增强(超分/修脸)
     'audio-ref': 'input-audio', // 抽成片的内嵌音轨 → 音频参考节点
     'video-dub': 'input-video', // 成片 → 配音
+    'video-depth': 'input-video', // 成片 → 深度
     timeline: 'clip', // 成片入另一条时间线
     doc: 'prompt',
   },
@@ -176,6 +192,7 @@ export const CONNECTOR_MAP: Record<string, Record<string, string>> = {
     split: 'input', // 拆分源(图片素材)
     'frame-grab': 'input-video', // 视频素材 → 裁切取帧(视频素材生成静帧的唯一通道)
     'video-upscale': 'input', // 视频素材 → 视频增强(超分 + 修脸)
+    'video-depth': 'input-video', // 视频素材 → 深度(图片/音频素材会被媒体校验拒绝)
     // 视频素材 → 配音(input-video);音频素材 → 参考音色(ref-voice)。媒体不匹配的端口会被过滤。
     'video-dub': 'input-video/ref-voice',
     'tts-gen': 'ref-voice', // 音频素材 → 文生语音的参考音色
@@ -200,7 +217,7 @@ export const PORT_SEMANTICS: Record<string, string> = {
   'ref-voice': '参考音色(CosyVoice3 零样本克隆;3–30 秒干净人声,无预设音色,必填)',
   'ref-video': '参考视频(风格/动作参考;→ shot 时走 h3 --ref-video,默认连同源片内嵌音轨一起注入,可在检查器勾「忽略音轨」改走 --ref-silent-video)',
   input: '输入图/输入帧(编辑/超分源;→ video-upscale 时是待增强视频)',
-  'input-video': '输入视频(→ video-upscale 待增强;→ frame-grab 待裁切取帧;→ video-dub 待配音成片)',
+  'input-video': '输入视频(→ video-upscale 待增强;→ frame-grab 待裁切取帧;→ video-dub 待配音成片;→ video-depth 待估深度)',
   'input-audio': '输入音频(→ audio-ref:从视频抽出的音轨,抽完自动导入资产库并绑定)',
   piece: '拼接件(图片拼接 · 多值端口,按源节点画布位置排序)',
   'piece-N': '取拆分产物第 N 片(piece-1/piece-2/…,替代 input/piece 端口)',
@@ -212,7 +229,7 @@ export const PORT_SEMANTICS: Record<string, string> = {
 };
 
 /** 单值端口:同一目标节点上该端口至多一条入边(多值端口:ref-image/prompt/clip/sequence/output/slot-*)
- *  `input-video`(video-upscale / frame-grab 的视频输入)语义上就是单值 —— 一个节点只能增强/取帧一路视频。 */
+ *  `input-video`(video-upscale / frame-grab / video-dub / video-depth 的视频输入)语义上就是单值 —— 一个节点只能处理一路视频。 */
 export const SINGLE_VALUE_PORTS = new Set(['first-frame', 'last-frame', 'input', 'input-video', 'ref-audio', 'ref-video', 'ref-voice']);
 
 /**
@@ -255,7 +272,7 @@ export const HIDDEN_NODE_REASONS: Record<string, string> = {
 /** 人读的连接器能力摘要(给 Agent system prompt / 工具返回) */
 export function connectorSummary(): string {
   const lines: string[] = [];
-  const outRows = ['shot', 'audio-ref', 'video-dub', 'tts-gen', 'image-gen', 'image-edit', 'image-upscale', 'video-upscale', 'asset'];
+  const outRows = ['shot', 'audio-ref', 'video-dub', 'tts-gen', 'image-gen', 'image-edit', 'image-upscale', 'video-upscale', 'video-depth', 'asset'];
   for (const [src, targets] of Object.entries(CONNECTOR_MAP)) {
     // 已下架的 kind 不进 Agent 的能力说明 —— 列出来等于在鼓励模型去用它们,
     // 而 canvas.create_node 又会拒绝,白烧一轮往返(见 HIDDEN_NODE_KINDS)。
@@ -291,6 +308,7 @@ export const NODE_KIND_GUIDE = [
   ['image-upscale', '图片增强(超分)'],
   ['frame-grab', '视频裁切取帧(纯 ffmpeg,不推理:从视频截取一帧导出为**图片资源**并自动导入资产库)。这是「视频 → 图片」的唯一合法通道——图片编辑/增强的 input 端口要的是静帧,视频**不能**直连图片编辑(会被校验拒绝)。输入连 shot 成片 / video-upscale 产物 / 视频 asset(input-video 端口,单值);参数 data={mode:first|last|at, seconds}(at 需非负秒数);产物 PNG 可再连给 image-edit / image-upscale 的 input 或 shot 的 first-frame/ref-image'],
   ['video-upscale', '视频增强(超分 + 合修脸):本地后处理,不走推理队列。三阶段可独立开关——去块(ffmpeg deblock)/ 超分(Real-ESRGAN,真人用 realesrgan-x4plus)/ 修脸(GFPGAN 或 CodeFormer)。输入连 shot 成片或视频 asset(input 端口),产物 mp4 接时间线入轨或作下游镜头参考。参数:data={scale, srModel, faceModel, faceWeight, deblock, device}'],
+  ['video-depth', '深度灰度(Depth Anything V2 Small,逐帧相对深度,近处亮远处暗,不是 RGB 去色,也不是米制距离)。保留帧率、分辨率、时长;有音轨则拷回,无音轨也能完成。输入端口 input-video(单值),可连 shot 成片 / 视频 asset / video-upscale / timeline / video-dub / 另一个 video-depth。产物 mp4 可继续接 shot 的 ref-video 与 ref-audio、frame-grab、video-upscale、audio-ref、video-dub、timeline,以及再接一条深度。静帧不要直连 shot 的 first-frame,须先 frame-grab。设备 data.device=mps|cpu(默认 mps,MPS 不可用会明确失败)。缺本地模型时 engine.submit 会给出 prepare 命令,推理本身不联网'],
   ['shot', '视频镜头(h3.c:文生/首帧/尾帧/首尾帧/参考图/参考视频;参考视频端口 ref-video 可接视频 asset、上游镜头成片、视频增强产物,默认连同源片音轨一起参考(节点 data.refVideoSilent=true 改走 --ref-silent-video 只取画面);支持 🚀 加速 LoRA:data.accel={enabled,packId,steps},packId 经 accel.list 查蒸馏包并沿用其 steps,开启后提交自动用蒸馏包+少步数);支持 🎯 二采(second pass):data.secondPass=true 走同画布精修(重跑去噪尾部 0.15,构图不变、约 +15~20% 时间),data.secondPass={enabled:true, mode:"refine"|"canvas", fraction}(canvas = 画布二采 Hires:第一遍小画布定构图、第二遍大画布重采样,自动配 --render-* + --second-pass-canvas;画布/比例由 shared 的 planSecondPass 统一推算,别自己拼参数)'],
   ['timeline', '时间线/剪辑(FFmpeg 导出;导出成片后自身也是**视频产物源**:可连 frame-grab 取帧 / video-upscale 再增强 / shot 的 ref-video·ref-audio / audio-ref 抽音轨 / 另一条 timeline 入轨,下游从 data.resultPath 读成片)'],
   ['audio-ref', '音频参考(--ref-audio):把音频资产作 shot 的音轨参考,产物带声直出'],

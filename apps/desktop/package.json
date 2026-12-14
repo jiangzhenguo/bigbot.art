@@ -15,9 +15,11 @@
     "@bigbotart/providers": "workspace:*",
     "@bigbotart/relay": "workspace:*",
     "@bigbotart/shared": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "ws": "^8.22.0"
+    "ws": "^8.22.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

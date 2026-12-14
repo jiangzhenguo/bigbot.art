@@ -19,6 +19,7 @@ import {
   STALL_LIKELY_DEAD_MS,
   H3_PHASE_WEIGHTS,
   H3_PHASE_ORDER,
+  parseH3LoraLogLine,
 } from '../h3c-progress.js';
 
 describe('A · parseProgressLine', () => {
@@ -57,6 +58,28 @@ describe('A · parseProgressLine', () => {
     expect(parseProgressLine('denoise 0/0')).toBeNull(); // total 为 0
     expect(parseProgressLine('denoise -1/8')).toBeNull(); // 负数
     expect(parseProgressLine('denoise abc/8')).toBeNull();
+  });
+});
+
+describe('A · 运行时 LoRA 日志', () => {
+  it('解析路径、强度与 targets；普通日志不误判', () => {
+    expect(parseH3LoraLogLine('h3: LoRA /models/style.safetensors strength 1 (104 targets)')).toEqual({
+      path: '/models/style.safetensors', strength: 1, targets: 104,
+    });
+    expect(parseH3LoraLogLine('h3: LoRA /models/turbo.safetensors strength 0.85 (259 targets)')).toMatchObject({
+      strength: 0.85, targets: 259,
+    });
+    expect(parseH3LoraLogLine('h3: warning: no supported targets in LoRA /x')).toBeNull();
+  });
+
+  it('ProgressTracker 只汇总真实 LoRA 行，不污染阶段进度', () => {
+    const t = new ProgressTracker(0);
+    expect(t.pushLine('h3: LoRA /models/style.safetensors strength 1 (104 targets)', 1000)).toBeNull();
+    expect(t.loraSummary).toBe('style.safetensors ×1 (104 targets)');
+    expect(t.stageText).toBeUndefined();
+    t.pushLine('denoise 1/4', 2000);
+    expect(t.stageText).toBe('denoise 1/4');
+    expect(t.loras).toHaveLength(1);
   });
 });
 

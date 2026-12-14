@@ -22,6 +22,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { SelfCheckItem, SelfCheckReport } from '@bigbotart/shared';
 import { withOpenCodeGoHeaders } from '@bigbotart/shared';
+import { h3HelpSupportsRuntimeLora } from '@bigbotart/providers';
 import type { LlmProtocol } from '@bigbotart/shared';
 import { responseError, textCallBody, textCallUrl } from './llm-http.js';
 import type { DebugLogger } from './logger';
@@ -153,12 +154,14 @@ async function checkH3(logger?: DebugLogger): Promise<SelfCheckItem> {
       ms,
     };
   }
+  const help = await runCapture(bin, ['--help'], CMD_TIMEOUT_MS, join(bin, '..'));
+  const runtimeLora = help.ok && h3HelpSupportsRuntimeLora(help.out);
   return {
     id: 'h3c',
     label: 'h3.c 视频引擎',
     ok: true,
-    detail: `${[info.gpu, info.mem ? `${info.mem} GiB` : null].filter(Boolean).join(' · ') || '已就绪'} · ${info.models} 项 checkpoint`,
-    ms,
+    detail: `${[info.gpu, info.mem ? `${info.mem} GiB` : null].filter(Boolean).join(' · ') || '已就绪'} · ${info.models} 项 checkpoint · 运行时 LoRA：${runtimeLora ? '支持（清单包秒级构建）' : '不支持，请重编 h3.c（旧烘培包仍可用）'}`,
+    ms: Date.now() - started,
   };
 }
 

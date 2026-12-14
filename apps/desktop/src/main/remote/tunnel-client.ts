@@ -60,6 +60,26 @@ function toBuffer(data: RawData): Buffer {
   return Buffer.from(data);
 }
 
+/** 公网头 → 本机回连头。只放白名单；密钥/转发头由本进程重写，调用方不能伪造。 */
+export function buildLocalHeaders(
+  head: { headers: Record<string, string>; clientIp: string; scheme: 'http' | 'https' },
+  tunnelSecret: string,
+): Record<string, string> {
+  const headers: Record<string, string> = {};
+  for (const [name, value] of Object.entries(head.headers)) {
+    const key = name.toLowerCase();
+    if (!ALLOW.has(key) || key === 'host') continue;
+    if (key === TUNNEL_SECRET_HEADER || key === CLIENT_IP_HEADER || key === PROTO_HEADER || key === 'x-forwarded-for') continue;
+    headers[key] = value;
+  }
+  if (typeof head.headers.host === 'string' && head.headers.host) headers.host = head.headers.host;
+  headers[TUNNEL_SECRET_HEADER] = tunnelSecret;
+  headers[PROTO_HEADER] = head.scheme;
+  const ip = head.clientIp.replace(/^::ffff:/, '');
+  if (isIP(ip)) headers[CLIENT_IP_HEADER] = ip;
+  return headers;
+}
+
 export function connectTunnel(opts: TunnelClientOptions): { stop: () => void } {
   const scrub = (message: string) => (opts.pairingKey.length >= 8 ? message.split(opts.pairingKey).join('[redacted]') : message);
   let relay: URL;
@@ -91,21 +111,8 @@ export function connectTunnel(opts: TunnelClientOptions): { stop: () => void } {
   let lastPong = 0;
   let lastError = '';
 
-  const localHeaders = (head: { headers: Record<string, string>; clientIp: string; scheme: 'http' | 'https' }) => {
-    const headers: Record<string, string> = {};
-    for (const [name, value] of Object.entries(head.headers)) {
-      const key = name.toLowerCase();
-      if (!ALLOW.has(key) || key === 'host') continue;
-      if (key === TUNNEL_SECRET_HEADER || key === CLIENT_IP_HEADER || key === PROTO_HEADER || key === 'x-forwarded-for') continue;
-      headers[key] = value;
-    }
-    if (typeof head.headers.host === 'string' && head.headers.host) headers.host = head.headers.host;
-    headers[TUNNEL_SECRET_HEADER] = opts.tunnelSecret;
-    headers[PROTO_HEADER] = head.scheme;
-    const ip = head.clientIp.replace(/^::ffff:/, '');
-    if (isIP(ip)) headers[CLIENT_IP_HEADER] = ip;
-    return headers;
-  };
+  const localHeaders = (head: { headers: Record<string, string>; clientIp: string; scheme: 'http' | 'https' }) =>
+    buildLocalHeaders(head, opts.tunnelSecret);
 
   const send = (type: number, id: number, payload: Buffer) => {
     const ws = socket;

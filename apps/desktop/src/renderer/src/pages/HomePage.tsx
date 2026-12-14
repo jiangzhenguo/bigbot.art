@@ -546,7 +546,7 @@ export default function HomePage({
               </svg>,
             )}
             {renderSideLink(
-              { label: 'DSH 资源', page: 'dsh-resources', odId: 'home-nav-dsh-resources' },
+              { label: '生成任务', page: 'dsh-resources', odId: 'home-nav-dsh-resources' },
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
                 <path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5Z" />
                 <path d="m4 7.5 8 4.5 8-4.5M12 12v9" />

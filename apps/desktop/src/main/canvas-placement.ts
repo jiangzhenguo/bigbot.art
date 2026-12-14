@@ -49,6 +49,7 @@ const MEDIA_KINDS = new Set([
   'frame-grab',
   'shot',
   'video-upscale',
+  'video-depth',
 ]);
 
 export interface Occupant {

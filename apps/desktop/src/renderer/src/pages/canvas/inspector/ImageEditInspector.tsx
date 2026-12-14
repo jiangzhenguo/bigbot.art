@@ -19,6 +19,7 @@ import { GenStatePanel } from './GenState';
 import { UpstreamCard, RefImagesCard, resolveRefImages, ImageStrengthField, OutputResolutionField, OutputSizeField, OutpaintPads, MaskField, ActionBar, AspectPresets, H3_IMAGE_EXTRA_RESOLUTIONS } from './image-ui';
 import { previewUrlOf } from '../media';
 import { SaveToLibraryButton } from './SaveToLibraryButton';
+import { H3ImageLoraField, type H3ImageLoraValue } from './H3ImageLoraField';
 
 export interface ImageEditInspectorProps {
   node: CanvasNode;
@@ -385,6 +386,7 @@ export function ImageEditInspector(p: ImageEditInspectorProps) {
   const toolModels = useToolModels();
   const model = String(d.model ?? '').trim() || (resolveImageModel(toolModels, capabilityOf('image-edit', mode)) ?? '');
   const h3Image = isH3ImageModel(model);
+  const h3ImageLora = (d.lora ?? {}) as H3ImageLoraValue;
   const prompt = String(d.prompt ?? '');
   const inputAssetId = String(d.inputAssetId ?? '');
   const maskAssetId = String(d.maskAssetId ?? '');
@@ -774,6 +776,14 @@ export function ImageEditInspector(p: ImageEditInspectorProps) {
             disabled={running}
           />
         </div>
+
+        {h3Image ? (
+          <H3ImageLoraField
+            value={h3ImageLora}
+            disabled={running}
+            onChange={(lora) => setData({ lora })}
+          />
+        ) : null}
 
         {/* 采样步数:编辑原本没有该控件,导致编辑质量被静默固定在模型自身默认步数
             (实测 2026-09:flux.2-klein / z-image 不传 --steps 时都是 4 步,对去水印、改动作

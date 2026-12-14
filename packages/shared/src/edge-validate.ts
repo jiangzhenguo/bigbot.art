@@ -77,8 +77,9 @@ export const IMAGE_KINDS = ['image-gen', 'image-edit', 'image-upscale', 'image-c
 /** 视频产物类节点(视频直通:产物是 mp4,不是静帧)。
  *  timeline 在导出成功后 data.resultPath = 成片绝对路径(2026-10 起由渲染层两处回写),
  *  video-dub 的产物是「画面 stream-copy、只换音轨」的带旁白 mp4(2026-11),
+ *  video-depth 的产物是 Depth Anything 相对深度 mp4(近亮远暗,音轨保留,2026-12),
  *  与其它视频产物节点同口径:可作 ref-video / ref-audio / input-video / input 的源。 */
-export const VIDEO_KINDS = ['video-upscale', 'timeline', 'video-dub'];
+export const VIDEO_KINDS = ['video-upscale', 'timeline', 'video-dub', 'video-depth'];
 
 /**
  * **带内嵌音轨的视频产物类节点** —— 它们的产物可作 `ref-audio` 的音源
@@ -98,6 +99,7 @@ export const NODE_OUTPUT_MEDIA: Record<string, 'image' | 'video' | 'audio' | 'te
   timeline: 'video',
   'video-upscale': 'video', // 超分/修脸产物是视频
   'video-dub': 'video', // 配音产物是视频(画面 stream-copy)
+  'video-depth': 'video', // 深度产物是视频(相对深度,近亮远暗,音轨保留)
   'tts-gen': 'audio', // 文生语音产物是 wav
   'audio-ref': 'audio',
   'image-gen': 'image',
@@ -162,6 +164,7 @@ const TARGET_KIND_ALIAS: Record<string, string> = {
 const TARGET_TAG_TO_KIND: Record<string, string> = {
   dub: 'video-dub',
   tts: 'tts-gen',
+  depth: 'video-depth',
 };
 
 /** 可收口到 workflow-output 的源 kind(与渲染层 COLLECTABLE_KINDS 同口径) */

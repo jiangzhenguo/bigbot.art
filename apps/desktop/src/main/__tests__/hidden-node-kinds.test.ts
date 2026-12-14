@@ -76,7 +76,7 @@ describe('节点面板(NODE_TYPES)· 隐藏节点不再可见', () => {
     const kinds = NODE_TYPES.map((t) => t.kind);
     for (const k of [
       'document', 'storyboard', 'asset', 'image-gen', 'image-edit', 'image-upscale',
-      'video-upscale', 'image-crop', 'image-stitch', 'image-split', 'frame-grab',
+      'video-upscale', 'video-depth', 'image-crop', 'image-stitch', 'image-split', 'frame-grab',
       'shot', 'audio-ref', 'timeline',
     ]) {
       expect(kinds, `${k} 被误删`).toContain(k);
@@ -94,7 +94,7 @@ describe('Agent 认知面 · 不再宣传隐藏节点', () => {
 
   it('nodeKindGuide 仍完整保留已实现节点', () => {
     const guide = nodeKindGuide();
-    for (const k of ['shot', 'image-gen', 'frame-grab', 'video-upscale', 'timeline', 'audio-ref']) {
+    for (const k of ['shot', 'image-gen', 'frame-grab', 'video-upscale', 'video-depth', 'timeline', 'audio-ref']) {
       expect(guide).toContain(`- ${k}:`);
     }
   });

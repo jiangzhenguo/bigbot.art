@@ -3746,6 +3746,100 @@ function CanvasPageContent({
         );
         return;
       }
+      // 深度灰度(video-depth):Depth Anything 长任务,不进 h3。连线 input-video > inputVideoFrom > inputAssetId
+      if (n.kind === 'video-depth') {
+        if (videoPostRunningRef.current.has(nodeId)) {
+          toastMsg('该节点正在深度估计中,请等待当前任务完成');
+          return;
+        }
+        let srcPath: string | undefined;
+        const inEdge = edgesRef.current.find((e) => e.to === nodeId && (e.label ?? '') === 'input-video');
+        if (inEdge) {
+          const up = nodesRef.current.find((x) => x.id === inEdge.from);
+          srcPath = upstreamVideoPath(up, assetCache);
+        }
+        const vFrom = d.inputVideoFrom as { nodeId?: string } | undefined;
+        if (!srcPath && vFrom?.nodeId) {
+          const up = nodesRef.current.find((x) => x.id === vFrom.nodeId);
+          srcPath = upstreamVideoPath(up, assetCache);
+        }
+        if (!srcPath && d.inputAssetId) srcPath = assetCache[String(d.inputAssetId)];
+        if (!srcPath) {
+          toastMsg('深度灰度需要视频输入:把 镜头 / 视频增强 / 时间线成片 / 视频配音 / 视频素材 连到本节点(input-video),或在检查器填输入视频 Asset ID');
+          return;
+        }
+        const device = d.device === 'cpu' ? 'cpu' : 'mps';
+        setNodes((ns) =>
+          ns.map((x) =>
+            x.id === nodeId
+              ? { ...x, badge: undefined, progress: { text: '准备中…', pct: 0, indet: true }, ghost: false }
+              : x,
+          ),
+        );
+        videoPostRef.current = nodeId;
+        videoPostRunningRef.current.add(nodeId);
+        setVideoPostRunning([...videoPostRunningRef.current]);
+        toastMsg('深度估计已开始(逐帧推理,进度显示在节点与检查器上)');
+        let res: Awaited<ReturnType<typeof window.bigbotart.videoDepth>>;
+        try {
+          res = await window.bigbotart.videoDepth({ inputPath: srcPath, nodeId, device });
+        } finally {
+          videoPostRef.current = null;
+          videoPostRunningRef.current.delete(nodeId);
+          setVideoPostRunning([...videoPostRunningRef.current]);
+        }
+        if (!res.ok || !res.path) {
+          const cancelled = (res.error ?? '').includes('已取消');
+          setNodes((ns) =>
+            ns.map((x) =>
+              x.id === nodeId
+                ? { ...x, progress: undefined, badge: cancelled ? '已取消' : `深度失败 · ${res.error ?? '未知错误'}` }
+                : x,
+            ),
+          );
+          toastMsg(cancelled ? '已取消深度估计' : `深度估计失败:${res.error ?? '未知错误'}`);
+          return;
+        }
+        let takeId: string | undefined;
+        if (projectId) {
+          const t = await window.bigbotart.takesCreate(projectId, {
+            shotNodeId: nodeId,
+            status: 'succeeded',
+            resultPath: res.path,
+            params: { kind: 'video-depth', inputPath: srcPath, device, elapsedSec: res.elapsedSec, durationSec: res.durationSec },
+            durationSec: res.durationSec,
+            elapsedSec: res.elapsedSec,
+          });
+          takeId = t.id;
+        }
+        setNodes((ns) =>
+          ns.map((x) =>
+            x.id === nodeId
+              ? {
+                  ...x,
+                  ghost: false,
+                  stale: false,
+                  badge: undefined,
+                  progress: undefined,
+                  extra: `✓ ${basenameOf(res.path as string)}`,
+                  data: {
+                    ...(x.data ?? {}),
+                    resultPath: res.path,
+                    currentTakeId: takeId,
+                    elapsedSec: res.elapsedSec,
+                    durationSec: res.durationSec,
+                    width: res.width,
+                    height: res.height,
+                    device,
+                  },
+                }
+              : x,
+          ),
+        );
+        setEdges((es) => es.map((e) => (e.to === nodeId && e.cls === 'ghost' ? { ...e, cls: '' as const } : e)));
+        toastMsg(`深度灰度完成(${res.elapsedSec ?? '?'}s) · ${n.title}`);
+        return;
+      }
       // 图片拼接节点(image-stitch):不推理,ffmpeg 把多张图按行/列/网格拼成一张 → 直接出产物 + 记 Take
       if (n.kind === 'image-stitch') {
         const mode = String(d.mode ?? 'column') as 'row' | 'column' | 'grid';
@@ -4504,6 +4598,8 @@ function CanvasPageContent({
             negativePrompt: d.negativePrompt,
             seeds: d.seeds,
             seed: d.seed,
+            // H3 Image 节点级 LoRA 选择;主进程解析为本次 -d,其它图片 Provider 忽略。
+            lora: d.lora,
             inputPath,
             maskPath,
             scale: d.scale,
@@ -5280,7 +5376,7 @@ function CanvasPageContent({
               }
               // 长任务(视频增强 / 语音合成)自带「已开始 + 节点进度」提示,这里不再抢着报「已提交重跑」
               const selKind = nodes.find((x) => x.id === selected)?.kind;
-              const isLongTask = selKind === 'video-upscale' || selKind === 'video-dub' || selKind === 'tts-gen';
+              const isLongTask = selKind === 'video-upscale' || selKind === 'video-depth' || selKind === 'video-dub' || selKind === 'tts-gen';
               void runNode(selected);
               if (!isLongTask) toastMsg(`已提交重跑 · ${inspectTitle}`);
             }}

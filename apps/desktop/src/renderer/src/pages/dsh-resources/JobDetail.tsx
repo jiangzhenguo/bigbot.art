@@ -1,5 +1,5 @@
 import type { BridgeJob } from '@bigbotart/shared';
-import { formatDuration, KIND_META, STATUS_LABEL, stringifyParam, titleOf } from './model';
+import { formatDuration, KIND_META, SOURCE_LABEL, STATUS_LABEL, stringifyParam, titleOf } from './model';
 import { JobPreview } from './JobMedia';
 import type { DshJobAction } from './useDshResources';
 
@@ -72,6 +72,7 @@ export function JobDetail({ job, now, busyAction, onAction, onZoom, canReveal }:
         <div className="dsh-grow">
           <h1>{titleOf(job)}</h1>
           <div className="dsh-detail-tags">
+            <span className="dsh-badge">{SOURCE_LABEL[job.source]}</span>
             <span className="dsh-badge">{kind.badge}</span>
             <span className="dsh-badge">{kind.label}</span>
             <span className={`dsh-badge ${job.status}`}>{STATUS_LABEL[job.status]}</span>

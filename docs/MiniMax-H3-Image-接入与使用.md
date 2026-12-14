@@ -17,7 +17,7 @@ BigBotArt 将 h3.c 图像模式注册为独立 Provider `h3image`，与视频 Pr
 
 1. **图像模型目录**：默认 `/Users/jiangzhenguo/ai/h3/MiniMax-H3-Image`，对应 `h3 --image -d`。
 2. **共享文本编码器目录**：默认 `/Users/jiangzhenguo/ai/h3/MiniMax-H3/FL2VA/text_encoder`，对应 `--text-encoder-dir`。
-3. **图像 DiT 常驻内存**：默认关闭，即引擎默认 SSD streaming；开启后才传 `--image-resident`。约 62 GiB DiT 常驻不适合 64GB 机器，与视频的 `--ssd-streaming` 开关无关。
+3. **图像 DiT 常驻内存**：默认关闭，即引擎默认 SSD streaming；开启后才传 `--image-resident`。约 62 GiB DiT 常驻不适合 64GB 机器，与视频的 `--ssd-streaming` 开关无关。挂运行时 LoRA 清单时仍走默认流式（首次 fold 进 `H3_LORA_CACHE`），不要为了 LoRA 强开常驻。
 
 目录输入失焦或按 Enter 后保存，设置立即更新 Provider 并清除旧的探测缓存，无需重启。点击「检测」只执行 `h3 --help` 并检查必要文件，不加载模型、不生成图片：
 

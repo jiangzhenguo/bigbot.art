@@ -22,7 +22,7 @@ const PAGE_LABEL: Record<Page, string> = {
   home: '首页',
   canvas: '画布',
   assets: '资源管理',
-  'dsh-resources': 'DSH 资源',
+  'dsh-resources': '生成任务',
   skills: 'Skills 库',
   timeline: '时间线',
   settings: '设置',
@@ -35,7 +35,7 @@ const PAGE_LOADING_TEXT: Record<Page, string> = {
   home: '正在回到首页…',
   canvas: '正在打开画布…',
   assets: '正在加载资源…',
-  'dsh-resources': '正在打开 DSH 资源…',
+  'dsh-resources': '正在打开生成任务…',
   skills: '正在加载技能…',
   timeline: '正在加载时间线…',
   settings: '正在加载设置…',
@@ -524,7 +524,7 @@ export default function App() {
         </ErrorBoundary>
       )}
       {currentPage === 'dsh-resources' && (
-        <ErrorBoundary name="DSH 资源">
+        <ErrorBoundary name="生成任务">
           <DshResourcesPage onBack={handleBack} backLabel={backLabel} />
         </ErrorBoundary>
       )}

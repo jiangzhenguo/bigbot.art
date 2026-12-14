@@ -176,6 +176,7 @@ describe('身份与能力', () => {
     expect(caps.notes?.join('\n')).toMatch(/固定 6 步/);
     expect(caps.notes?.join('\n')).toMatch(/16 张/);
     expect(caps.notes?.join('\n')).toMatch(/SSD/);
+    expect(caps.notes?.join('\n')).toMatch(/H3_LORA_CACHE/);
     expect(caps.notes?.join('\n')).toMatch(/image-resident/);
   });
 
@@ -334,6 +335,20 @@ describe('submit 命令接线', () => {
     expect(flag(args, '--text-encoder-dir')).toBe('/live/text');
     expect(flag(args, '--seed')).toBe('11');
     expect(flag(args, '-o')).toContain(join(root, 'live-out'));
+  });
+
+  it('节点 LoRA 的 modelDir 只覆盖本次 -d,不带 --lora 且仍不传 steps', async () => {
+    const p = provider();
+    await p.submit(req({ modelDir: '/models/MiniMax-H3-Image-character-lora', steps: 30 }));
+    const args = imageSpawn()!.args;
+    expect(flag(args, '-d')).toBe('/models/MiniMax-H3-Image-character-lora');
+    expect(flag(args, '--text-encoder-dir')).toBe(join(root, 'text-encoder'));
+    expect(args).not.toContain('--lora');
+    expect(args).not.toContain('--steps');
+
+    h.spawns.length = 0;
+    await p.submit(req());
+    expect(flag(imageSpawn()!.args, '-d')).toBe(join(root, 'image-model'));
   });
 
   it('非图片槽、不支持的 mode、17 张、缺路径、多 seed、空 prompt、非法尺寸都拒绝且不 spawn', async () => {

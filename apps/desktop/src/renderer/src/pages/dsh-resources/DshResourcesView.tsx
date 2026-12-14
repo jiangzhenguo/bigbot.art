@@ -19,7 +19,7 @@ const MEDIA: Array<{ id: DshMediaFilter; label: string }> = [
   { id: 'audio', label: '音频' },
 ];
 const EMPTY_COPY: Record<DshStatusTab, { title: string; detail: string }> = {
-  active: { title: '暂无在途任务', detail: '用 DSH 调用 BigBotArt 生成后会出现在这里。' },
+  active: { title: '暂无在途任务', detail: '用 DSH、MCP 或 CLI 调用 BigBotArt 生成后会出现在这里。' },
   done: { title: '还没有成功产物', detail: '完成后会按时间倒序出现在此，可存入资产库再拖进画布。' },
   failed: { title: '没有失败记录', detail: '失败与取消会保留错误原文，方便对照重试。' },
 };
@@ -45,11 +45,11 @@ export function DshResourcesView({
             <>
               <span>资源</span>
               <span className="dsh-crumb-sep">/</span>
-              <b>DSH 资源</b>
+              <b>生成任务</b>
             </>
           }
         >
-          <span className="dsh-badge" title="仅展示 source === dsh 的桥接任务">只服务 DSH 桥接</span>
+          <span className="dsh-badge" title="聚合 DSH、MCP 与 CLI 的外部生成任务">DSH · MCP · CLI</span>
           <span className="dsh-spacer" />
           <div className="dsh-search" data-od-id="dsh-search">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
@@ -58,7 +58,7 @@ export function DshResourcesView({
             </svg>
             <input
               data-od-id="dsh-search-input"
-              aria-label="搜索 DSH 任务"
+              aria-label="搜索生成任务"
               placeholder="搜索标题 / 提示词 / externalRef…"
               value={c.query}
               onChange={(event) => c.setQuery(event.target.value)}
@@ -130,7 +130,7 @@ export function DshResourcesView({
         </div>
 
         <main className="dsh-work" data-od-id="dsh-work">
-          <section className="dsh-list-pane" data-od-id="dsh-list" aria-label="DSH 任务列表">
+          <section className="dsh-list-pane" data-od-id="dsh-list" aria-label="生成任务列表">
             <div className="dsh-list-head">
               <h2>{TABS.find((tab) => tab.id === c.tab)?.label}</h2>
               <span>{c.visibleJobs.length ? `${c.visibleJobs.length} 条` : ''}</span>
@@ -143,10 +143,10 @@ export function DshResourcesView({
                 </div>
               ) : null}
               {c.loading && c.jobs.length === 0 ? (
-                <div className="dsh-empty" data-od-id="dsh-loading">正在加载 DSH 任务…</div>
+                <div className="dsh-empty" data-od-id="dsh-loading">正在加载生成任务…</div>
               ) : c.loadError && c.jobs.length === 0 ? (
                 <div className="dsh-empty dsh-empty-error" data-od-id="dsh-load-error" role="alert">
-                  <b>DSH 任务加载失败</b>
+                  <b>生成任务加载失败</b>
                   <span>{c.loadError}</span>
                   <button type="button" className="dsh-btn dsh-btn-s dsh-btn-sm" data-od-id="dsh-reload" onClick={c.reload}>重新加载</button>
                 </div>

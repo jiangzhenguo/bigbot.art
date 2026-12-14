@@ -33,7 +33,8 @@ import {
   resolveH3ImageSeed,
   validateH3ImageSize,
 } from './h3-image-command.js';
-import { splitProgressChunks, stallLevel, stallMessage } from './h3c-progress.js';
+import { h3HelpSupportsRuntimeLora, h3UsesRuntimeLora } from './h3-runtime-lora.js';
+import { parseH3LoraLogLine, splitProgressChunks, stallLevel, stallMessage } from './h3c-progress.js';
 import { H3ImageProgressTracker } from './h3-image-progress.js';
 
 /** 1x1 透明 PNG。dry-run 占位必须是合法图片,不能写文本冒充产物。 */
@@ -128,6 +129,7 @@ export class H3ImageProvider implements Provider {
   async check(): Promise<ProviderStatus> {
     const installed = existsSync(this.bin);
     const errors: string[] = [];
+    const runtimeManifest = h3UsesRuntimeLora(this.modelDir, ['Image']);
     let helpText = '';
     if (!installed) {
       errors.push(`未找到 h3 二进制: ${this.bin}。请在 h3.c 仓库编译,或在设置页填写二进制路径`);
@@ -138,6 +140,9 @@ export class H3ImageProvider implements Provider {
           errors.push(
             `h3 --help 没有图像模式 --image(二进制 ${this.bin})。请重新编译带 MiniMax-H3-Image 的 h3.c;不要用 h3 --image --info 探测,该命令要求 -p,会误报失败`,
           );
+        }
+        if (runtimeManifest && !h3HelpSupportsRuntimeLora(helpText)) {
+          errors.push(`当前图片模型含运行时 LoRA 清单，但 h3 二进制不支持 --lora:${this.bin}。请重编 h3.c`);
         }
       } catch (e) {
         errors.push(`无法执行 h3 --help(${this.bin}): ${(e as Error).message}`);
@@ -161,7 +166,7 @@ export class H3ImageProvider implements Provider {
       st.error = errors.join('；');
       st.installHint = '确认 h3 二进制、MiniMax-H3-Image 目录(transformer+vae)和 FL2VA text_encoder 都已就绪';
     } else {
-      st.detail = `图像模型 ${this.modelDir} · 文本编码器 ${this.textEncoderDir} · 默认 SSD 流式 · 固定 ${H3_IMAGE_FIXED_STEPS} 步`;
+      st.detail = `图像模型 ${this.modelDir} · 文本编码器 ${this.textEncoderDir} · ${runtimeManifest ? '运行时 LoRA 清单 · ' : ''}${this.resident ? '常驻权重' : '默认 SSD 流式'} · 固定 ${H3_IMAGE_FIXED_STEPS} 步`;
     }
     return st;
   }
@@ -175,7 +180,8 @@ export class H3ImageProvider implements Provider {
       notes: [
         `固定 ${H3_IMAGE_FIXED_STEPS} 步,不传 --steps / --guidance / --negative-prompt`,
         `最多 ${H3_IMAGE_MAX_REFERENCES} 张参考图(--ref-image)`,
-        '默认 SSD 流式加载权重;只有 resident=true 才传 --image-resident,不使用视频的 --ssd-streaming',
+        '默认 SSD 流式；运行时 LoRA 清单包继续走默认流式（引擎首次 fold 进 H3_LORA_CACHE），仅用户显式开启才传 --image-resident',
+        '支持运行时清单与旧离线融合目录:节点级 params.modelDir 覆盖 -d,固定 6 步不变',
       ],
     };
   }
@@ -208,10 +214,27 @@ export class H3ImageProvider implements Provider {
       throw new Error('指令编辑(instruction)至少需要一张参考图:请设置 inputPath,或连接 role=ref-image');
     }
 
+    const modelDir = String(p.modelDir ?? '').trim() || this.modelDir;
+    const runtimeManifest = h3UsesRuntimeLora(modelDir, ['Image']);
+    if (runtimeManifest && !this.dryRun) {
+      const help = await runHelp(this.bin);
+      if (!h3HelpSupportsRuntimeLora(help)) {
+        throw new Error(`当前 h3 二进制不支持图片运行时 LoRA 清单:${this.bin}。请重编 h3.c，或改用已烘培模型目录`);
+      }
+    }
+    if (runtimeManifest) {
+      this.onLog?.(
+        this.resident
+          ? '[h3-image] 检测到运行时 LoRA 清单：用户已开启 --image-resident，加载时直接 fold'
+          : '[h3-image] 检测到运行时 LoRA 清单：保持默认 SSD 流式（首次 fold 进 H3_LORA_CACHE）',
+      );
+    }
+
     const taskId = `h3image-${Date.now()}-${++this.seq}`;
     const outPath = join(this.outDir, `${safeFilePart(req.nodeId)}_${taskId}.png`);
     const args = buildH3ImageArgs({
-      modelDir: this.modelDir,
+      // 节点启用 LoRA 时只覆盖本次 -d；清单由 h3 在模型根目录自动发现。
+      modelDir,
       textEncoderDir: this.textEncoderDir,
       prompt,
       outputPath: outPath,
@@ -325,6 +348,7 @@ export class H3ImageProvider implements Provider {
           this.onLog(`${ev.phase} ${ev.done}/${ev.total}`);
         }
       } else if (raw.trim()) {
+        if (parseH3LoraLogLine(raw)) this.onLog?.(`[h3-image] ${raw.trim()}`);
         this.appendErr(live, `${raw}\n`);
       }
     }

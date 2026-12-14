@@ -11,7 +11,7 @@ import { isPluginNodeKind } from '@bigbotart/shared';
 import type { NodePluginDefinition } from '@bigbotart/shared';
 
 /** 参与接力的生成类节点(可运行节点;文档/分镜/时间线/工作流出入口不接力) */
-export const CASCADE_KINDS = new Set(['shot', 'image-gen', 'image-edit', 'image-upscale', 'image-crop', 'image-stitch', 'image-split', 'frame-grab', 'video-upscale']);
+export const CASCADE_KINDS = new Set(['shot', 'image-gen', 'image-edit', 'image-upscale', 'image-crop', 'image-stitch', 'image-split', 'frame-grab', 'video-upscale', 'video-depth']);
 
 /** 内置生成节点保持原集合；插件必须有当前启用定义才可运行/接力。 */
 export function isCascadeRunnable(node: CanvasNode, nodePlugins: NodePluginDefinition[] = []): boolean {

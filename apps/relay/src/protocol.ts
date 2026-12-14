@@ -16,6 +16,7 @@ export const PROTO_HEADER = 'x-forwarded-proto';
 /** 公网请求里允许穿过隧道的头。密钥、转发头一律不在此列。 */
 export const FORWARD_REQUEST_HEADERS = [
   'cookie',
+  'authorization',
   'origin',
   'content-type',
   'accept',
@@ -25,6 +26,9 @@ export const FORWARD_REQUEST_HEADERS = [
   'if-modified-since',
   'cache-control',
   'host',
+  /** MCP Streamable HTTP 的协议版本头；缺失会让新版客户端被拒。 */
+  'mcp-protocol-version',
+  'mcp-session-id',
 ] as const;
 
 export const FrameType = {

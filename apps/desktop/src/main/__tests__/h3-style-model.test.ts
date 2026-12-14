@@ -1,39 +1,48 @@
 /**
- * H3StyleModelBuilder(h3-style-model.ts)单测 —— 风格包(mystic)下载 + 融合构建
+ * H3StyleModelBuilder 运行时 LoRA 单测。
  *
- * ⚠️ 模块级 STYLE_MODEL_SOURCES 在 import 时按 BIGBOTART_H3_ROOT 求值,
- *    故 env 必须在 import 前设好(与 lora-store.test.ts 同口径)。
+ * 使用临时 h3 根目录、假 --help 二进制与真 /bin/cp，不跑推理、不跑 merge：
+ *  - 构建结果是底模 transformer 相对软链 + 每分区 lora.txt；
+ *  - mystic → turbo 的清单顺序、FL2VA/Ref2VA 文件分流与 Image 根级清单正确；
+ *  - 旧真实 transformer 会被替换，底模烘培标记/重复条目会拒绝；
+ *  - 旧 h3 二进制在下载或写盘之前明确失败。
  *
- * 锁定行为:
- *  ① status():LoRA/基础模型/脚本/产物逐项检测;HTML 错误页不认作 LoRA;
- *  ② 未登记的 packId → buildable=false,不假装能构建;
- *  ③ build() 早期失败:基础模型/脚本缺失时**不启动**任何子进程;
- *  ④ e2e(假 merge 脚本 + 真 cp):非 transformer 组件复制、两个 transformer 各融合一次、
- *     **merge 前先清产物侧 transformer**(幂等红线:对已融合目录重跑会双重叠加 LoRA);
- *  ⑤ 无构建进行中时 cancel 返回 ok:false。
+ * ⚠️ STYLE_MODEL_SOURCES 在 import 时按 BIGBOTART_H3_ROOT 求值，env 必须先设置。
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
-const tmpRoot = mkdtempSync(join(tmpdir(), 'bbart-style-model-'));
+const tmpRoot = mkdtempSync(join(tmpdir(), 'bbart-style-model-runtime-'));
 const H3_ROOT = join(tmpRoot, 'h3');
 const BASE = join(H3_ROOT, 'MiniMax-H3');
-const SCRIPT = join(H3_ROOT, 'merge_lora_h3.py');
+const H3_BIN = join(H3_ROOT, 'h3.c', 'h3');
 const LORA_DIR = join(H3_ROOT, 'mysticxxx-lora');
 const OUT = join(H3_ROOT, 'MiniMax-H3-mystic');
 
 process.env.BIGBOTART_H3_ROOT = H3_ROOT;
 process.env.BIGBOTART_H3_MODEL = BASE;
-process.env.BIGBOTART_H3_MERGE_PY = SCRIPT;
+process.env.BIGBOTART_H3_BIN = H3_BIN;
+delete process.env.BIGBOTART_H3_MERGE_PY;
 
 let H3StyleModelBuilder: typeof import('../h3-style-model.js').H3StyleModelBuilder;
 let localLoraPackDirName: typeof import('../h3-style-model.js').localLoraPackDirName;
 let localLoraOutDir: typeof import('../h3-style-model.js').localLoraOutDir;
+let linkTransformerAndManifest: typeof import('../h3-style-model.js').linkTransformerAndManifest;
+let commitRuntimeLoraLinks: typeof import('../h3-runtime-lora-build.js').commitRuntimeLoraLinks;
+let rollbackRuntimeLoraLinks: typeof import('../h3-runtime-lora-build.js').rollbackRuntimeLoraLinks;
 
-/** 造一个合法的 safetensors 假文件(>1MB + 合法 header 头,过 looksLikeSafetensors) */
+function writeFakeH3(supportsRuntime = true): void {
+  mkdirSync(dirname(H3_BIN), { recursive: true });
+  const capability = supportsRuntime ? '  --lora PATH[:STRENGTH]  Fold a LoRA at load' : '  --info  Inspect model';
+  writeFileSync(H3_BIN, `#!/bin/sh\nif [ "$1" = "--help" ]; then\n  echo '${capability}'\n  exit 0\nfi\nexit 0\n`);
+  chmodSync(H3_BIN, 0o755);
+}
+
+/** >1MiB + 合法 safetensors header，过构建器的错误页轻校验。 */
 function writeFakeSafetensors(path: string): void {
+  mkdirSync(dirname(path), { recursive: true });
   const header = Buffer.from('{"x":{"dtype":"BF16","shape":[1],"data_offsets":[0,2]}}   ');
   const buf = Buffer.alloc(2 * 1024 * 1024);
   buf.writeBigUInt64LE(BigInt(header.length), 0);
@@ -41,8 +50,8 @@ function writeFakeSafetensors(path: string): void {
   writeFileSync(path, buf);
 }
 
-/** 造基础模型骨架:FL2VA/Ref2VA 各含 transformer(2 个 shard)+ 非 transformer 组件 */
 function makeBaseModel(): void {
+  writeFakeH3();
   for (const sub of ['FL2VA', 'Ref2VA']) {
     mkdirSync(join(BASE, sub, 'transformer'), { recursive: true });
     writeFileSync(join(BASE, sub, 'transformer', 'shard-1.safetensors'), `base-${sub}-1`);
@@ -53,187 +62,174 @@ function makeBaseModel(): void {
   }
 }
 
-/** 假融合脚本:建 dst 目录、写 marker(内容 = LoRA 文件名)、复制 src shard(模拟 copy+patch) */
-const FAKE_SCRIPT = `import sys, os, shutil
-a = sys.argv
-lora = a[a.index('--lora') + 1]
-src = a[a.index('--src') + 1]
-dst = a[a.index('--dst') + 1]
-os.makedirs(dst, exist_ok=True)
-for f in os.listdir(src):
-    shutil.copyfile(os.path.join(src, f), os.path.join(dst, f))
-open(os.path.join(dst, 'merged.marker'), 'w').write(os.path.basename(lora))
-open(os.path.join(dst, 'merges.log'), 'a').write(os.path.basename(lora) + '\\n')
-print('fake merge done', flush=True)
-`;
+function writeMysticLoras(): void {
+  writeFakeSafetensors(join(LORA_DIR, 'MysticXXX_MMH3-V4.safetensors'));
+  writeFakeSafetensors(join(LORA_DIR, 'MysticXXX_MMH3-V4-ref2va.safetensors'));
+}
 
 beforeAll(async () => {
   const mod = await import('../h3-style-model.js');
   H3StyleModelBuilder = mod.H3StyleModelBuilder;
   localLoraPackDirName = mod.localLoraPackDirName;
   localLoraOutDir = mod.localLoraOutDir;
+  linkTransformerAndManifest = mod.linkTransformerAndManifest;
+  const tx = await import('../h3-runtime-lora-build.js');
+  commitRuntimeLoraLinks = tx.commitRuntimeLoraLinks;
+  rollbackRuntimeLoraLinks = tx.rollbackRuntimeLoraLinks;
 });
 
 afterAll(() => {
   rmSync(tmpRoot, { recursive: true, force: true });
 });
 
-describe('styleModelStatus · 逐项检测', () => {
+describe('styleModelStatus · 清单与旧包检测', () => {
   it('未登记的 packId → buildable=false 并给手动指引', () => {
     const b = new H3StyleModelBuilder(() => {});
     const st = b.status('no-such-pack');
     expect(st.buildable).toBe(false);
+    expect(st.mode).toBe('baked');
     expect(st.missing.join()).toContain('手动');
   });
 
-  it('mystic 全缺 → missing 列出基础模型/脚本/两个 LoRA', () => {
+  it('全缺时列基础模型与两个 LoRA，不再要求 merge 脚本', () => {
     rmSync(H3_ROOT, { recursive: true, force: true });
     const b = new H3StyleModelBuilder(() => {});
     const st = b.status('mystic');
-    expect(st.buildable).toBe(true);
     expect(st.mergedReady).toBe(false);
     expect(st.baseReady).toBe(false);
-    expect(st.scriptReady).toBe(false);
+    expect(st.scriptReady).toBeUndefined();
     expect(st.loras).toHaveLength(2);
     expect(st.missing.join()).toContain('MysticXXX_MMH3-V4.safetensors');
     expect(st.missing.join()).toContain('ref2va');
+    expect(st.missing.join()).not.toContain('融合脚本');
   });
 
-  it('HTML 错误页(403 登录页)不认作 LoRA(safetensors 轻校验)', () => {
+  it('HTML 错误页不认作 LoRA', () => {
     mkdirSync(LORA_DIR, { recursive: true });
-    writeFileSync(join(LORA_DIR, 'MysticXXX_MMH3-V4.safetensors'), '<html><body>403 Forbidden — please log in</body></html>');
-    const b = new H3StyleModelBuilder(() => {});
-    const st = b.status('mystic');
-    const fl2va = st.loras.find((l) => l.target === 'FL2VA')!;
-    expect(fl2va.exists).toBe(false);
+    writeFileSync(join(LORA_DIR, 'MysticXXX_MMH3-V4.safetensors'), '<html>403 Forbidden</html>');
+    const st = new H3StyleModelBuilder(() => {}).status('mystic');
+    expect(st.loras.find((l) => l.target === 'FL2VA')?.exists).toBe(false);
     expect(st.missing.join()).toContain('MysticXXX_MMH3-V4.safetensors');
+  });
+
+  it('清单叠在已烘培 transformer 上时 mergedReady=false 并给出修复原因', () => {
+    rmSync(OUT, { recursive: true, force: true });
+    for (const sub of ['FL2VA', 'Ref2VA']) {
+      mkdirSync(join(OUT, sub, 'transformer'), { recursive: true });
+      writeFileSync(join(OUT, sub, 'lora.txt'), '/tmp/style.safetensors\n');
+    }
+    writeFileSync(join(OUT, 'FL2VA', 'transformer', '.lora_manifest.json'), '{}');
+    const st = new H3StyleModelBuilder(() => {}).status('mystic');
+    expect(st.mergedReady).toBe(false);
+    expect(st.missing.join()).toContain('融合两次');
+    rmSync(OUT, { recursive: true, force: true });
   });
 });
 
 describe('styleModelBuild · 前置校验', () => {
-  it('基础模型未就绪 → 直接报错,不启动下载/融合', async () => {
+  it('基础模型未就绪 → 直接报错', async () => {
     rmSync(BASE, { recursive: true, force: true });
-    writeFileSync(SCRIPT, FAKE_SCRIPT);
-    const b = new H3StyleModelBuilder(() => {});
-    const r = await b.build('mystic');
+    writeFakeH3();
+    const r = await new H3StyleModelBuilder(() => {}).build('mystic');
     expect(r.ok).toBe(false);
     expect(r.error).toContain('基础模型未就绪');
   });
 
-  it('融合脚本缺失 → 直接报错', async () => {
+  it('旧 h3 不支持 --lora → 明确失败，不下载也不创建清单包', async () => {
     makeBaseModel();
-    rmSync(SCRIPT, { force: true });
-    const b = new H3StyleModelBuilder(() => {});
-    const r = await b.build('mystic');
+    writeFakeH3(false);
+    const r = await new H3StyleModelBuilder(() => {}).build('mystic');
     expect(r.ok).toBe(false);
-    expect(r.error).toContain('融合脚本不存在');
+    expect(r.error).toMatch(/运行时 LoRA|重编 h3/);
+  });
+
+  it('已知包产物根是底模软链时，在复制组件之前就拒绝', async () => {
+    makeBaseModel();
+    writeMysticLoras();
+    rmSync(OUT, { recursive: true, force: true });
+    symlinkSync(BASE, OUT, 'dir');
+    const r = await new H3StyleModelBuilder(() => {}).build('mystic');
+    expect(r.ok).toBe(false);
+    expect(r.error).toContain('产物根不得是软链');
+    expect(readFileSync(join(BASE, 'FL2VA', 'transformer', 'shard-1.safetensors'), 'utf8')).toBe('base-FL2VA-1');
+    rmSync(OUT, { force: true });
   });
 
   it('无构建进行中时 cancel → ok:false', () => {
+    expect(new H3StyleModelBuilder(() => {}).cancel().ok).toBe(false);
+  });
+
+  it('已有构建进行中 → 第二个 build 拒绝', async () => {
     const b = new H3StyleModelBuilder(() => {});
-    expect(b.cancel().ok).toBe(false);
+    // 私有字段仅用于确定性地制造重入窗口，避免依赖网络下载速度。
+    Object.assign(b, { building: true });
+    const second = await b.build('mystic');
+    expect(second.ok).toBe(false);
+    expect(second.error).toContain('进行中');
   });
 });
 
-describe('styleModelBuild · e2e(假 merge 脚本 + 真 cp,LoRA 预置合法)', () => {
-  it('复制非 transformer 组件 + 两个 transformer 各融合一次 + 产物就绪', async () => {
-    // 材料齐备:基础模型 + 脚本 + 两个合法 LoRA
+describe('styleModelBuild · 运行时清单 e2e', () => {
+  it('复制组件 + 两个相对软链 + 分区清单，替换旧真实 transformer', async () => {
     makeBaseModel();
-    writeFileSync(SCRIPT, FAKE_SCRIPT);
-    mkdirSync(LORA_DIR, { recursive: true });
-    writeFakeSafetensors(join(LORA_DIR, 'MysticXXX_MMH3-V4.safetensors'));
-    writeFakeSafetensors(join(LORA_DIR, 'MysticXXX_MMH3-V4-ref2va.safetensors'));
-    // 预置「脏」产物 transformer(上次中断的半成品)→ 验证 merge 前被清掉(幂等红线)
+    writeMysticLoras();
     mkdirSync(join(OUT, 'FL2VA', 'transformer'), { recursive: true });
     writeFileSync(join(OUT, 'FL2VA', 'transformer', 'STALE.safetensors'), 'stale-double-lora');
 
     const events: string[] = [];
-    const b = new H3StyleModelBuilder((ev) => events.push(`${ev.stage}:${ev.message}`));
+    const b = new H3StyleModelBuilder((ev) => events.push(ev.stage));
     const r = await b.build('mystic');
-    expect(r.ok).toBe(true);
+    expect(r).toEqual({ ok: true });
 
-    // 非 transformer 组件被复制到产物
     expect(existsSync(join(OUT, 'FL2VA', 'model_index.json'))).toBe(true);
     expect(existsSync(join(OUT, 'Ref2VA', 'tokenizer', 'tokenizer.json'))).toBe(true);
-    // 两个 transformer 各自融合了正确的 LoRA(FL2VA ↔ V4,Ref2VA ↔ V4-ref2va)
-    expect(readFileSync(join(OUT, 'FL2VA', 'transformer', 'merged.marker'), 'utf-8')).toBe('MysticXXX_MMH3-V4.safetensors');
-    expect(readFileSync(join(OUT, 'Ref2VA', 'transformer', 'merged.marker'), 'utf-8')).toBe('MysticXXX_MMH3-V4-ref2va.safetensors');
-    // ⚠️ 脏 transformer 被清(STALE 文件不存在)= 重跑不会双重叠加 LoRA
-    expect(existsSync(join(OUT, 'FL2VA', 'transformer', 'STALE.safetensors'))).toBe(false);
-    // src shard 被 merge 脚本复制过来
-    expect(readFileSync(join(OUT, 'FL2VA', 'transformer', 'shard-1.safetensors'), 'utf-8')).toBe('base-FL2VA-1');
-    // 进度事件流含各阶段并以 done 收尾
-    const stages = events.map((e) => e.split(':')[0]);
-    expect(stages).toContain('copy');
-    expect(stages).toContain('merge-FL2VA');
-    expect(stages).toContain('merge-Ref2VA');
-    expect(stages[stages.length - 1]).toBe('done');
+    for (const sub of ['FL2VA', 'Ref2VA'] as const) {
+      expect(lstatSync(join(OUT, sub, 'transformer')).isSymbolicLink()).toBe(true);
+      expect(readFileSync(join(OUT, sub, 'transformer', 'shard-1.safetensors'), 'utf8')).toBe(`base-${sub}-1`);
+      expect(existsSync(join(OUT, sub, 'transformer', 'STALE.safetensors'))).toBe(false);
+    }
+    const fl = readFileSync(join(OUT, 'FL2VA', 'lora.txt'), 'utf8');
+    const ref = readFileSync(join(OUT, 'Ref2VA', 'lora.txt'), 'utf8');
+    expect(fl).toContain(`${join(LORA_DIR, 'MysticXXX_MMH3-V4.safetensors')}:1.000`);
+    expect(ref).toContain(`${join(LORA_DIR, 'MysticXXX_MMH3-V4-ref2va.safetensors')}:1.000`);
+    expect(events).toContain('copy');
+    expect(events).toContain('link');
+    expect(events).not.toContain('merge-FL2VA');
+    expect(events.at(-1)).toBe('done');
 
-    // 构建完成后 status 报产物就绪
     const st = b.status('mystic');
-    expect(st.mergedReady).toBe(true);
-    expect(st.missing).toEqual([]);
+    expect(st).toMatchObject({ mode: 'manifest', mergedReady: true, missing: [] });
+    expect(st.manifestPaths).toEqual([join(OUT, 'FL2VA', 'lora.txt'), join(OUT, 'Ref2VA', 'lora.txt')]);
   });
 
-  it('已有构建进行中 → 第二个 build 拒绝(防重入)', async () => {
-    // 上一个用例已把产物建齐;这里把脚本换成「阻塞版」制造进行中的窗口
-    writeFileSync(SCRIPT, 'import time\ntime.sleep(30)\n');
-    const b = new H3StyleModelBuilder(() => {});
-    const first = b.build('mystic'); // 不 await:让它跑起来
-    // 等它进入 merge 阶段(轮询 isRunning)
-    for (let i = 0; i < 200 && !b.isRunning(); i++) await new Promise((r) => setTimeout(r, 10));
-    expect(b.isRunning()).toBe(true);
-    const second = await b.build('mystic');
-    expect(second.ok).toBe(false);
-    expect(second.error).toContain('进行中');
-    // 收尾:取消第一个,避免测试悬挂
-    b.cancel();
-    const r1 = await first;
-    expect(r1.ok).toBe(false);
-  });
-});
-
-describe('styleModelBuild · 双融合包(mystic-turbo):先风格后 turbo,transformer 只删一次', () => {
-  const OUT_MT = join(H3_ROOT, 'MiniMax-H3-mystic-turbo');
-  const TURBO_DIR = join(H3_ROOT, 'turbo-lora');
-
-  it('顺序两次 merge(风格 → turbo),第一次的成果不被第二次清掉,脏目录先清一次', async () => {
+  it('mystic-turbo：每分区按风格 → turbo 顺序写清单，turbo 可跨分区复用', async () => {
     makeBaseModel();
-    writeFileSync(SCRIPT, FAKE_SCRIPT);
-    mkdirSync(LORA_DIR, { recursive: true });
-    writeFakeSafetensors(join(LORA_DIR, 'MysticXXX_MMH3-V4.safetensors'));
-    writeFakeSafetensors(join(LORA_DIR, 'MysticXXX_MMH3-V4-ref2va.safetensors'));
-    mkdirSync(TURBO_DIR, { recursive: true });
-    writeFakeSafetensors(join(TURBO_DIR, 'minimax_h3_turbo_v4_step600_ema.safetensors'));
-    // 脏产物(上次中断半成品)
-    mkdirSync(join(OUT_MT, 'FL2VA', 'transformer'), { recursive: true });
-    writeFileSync(join(OUT_MT, 'FL2VA', 'transformer', 'STALE.safetensors'), 'stale');
+    writeMysticLoras();
+    const turboDir = join(H3_ROOT, 'turbo-lora');
+    const turbo = join(turboDir, 'minimax_h3_turbo_v4_step600_ema.safetensors');
+    writeFakeSafetensors(turbo);
+    const out = join(H3_ROOT, 'MiniMax-H3-mystic-turbo');
+    mkdirSync(join(out, 'FL2VA', 'transformer'), { recursive: true });
+    writeFileSync(join(out, 'FL2VA', 'transformer', 'STALE.safetensors'), 'stale');
 
     const b = new H3StyleModelBuilder(() => {});
-    const r = await b.build('mystic-turbo');
-    expect(r.ok).toBe(true);
-
-    // 融合顺序:先风格 LoRA,后 turbo LoRA(两个 transformer 同口径;turbo 文件两 target 共用)
-    const fl2vaLog = readFileSync(join(OUT_MT, 'FL2VA', 'transformer', 'merges.log'), 'utf-8').trim().split('\n');
-    expect(fl2vaLog).toEqual(['MysticXXX_MMH3-V4.safetensors', 'minimax_h3_turbo_v4_step600_ema.safetensors']);
-    const ref2vaLog = readFileSync(join(OUT_MT, 'Ref2VA', 'transformer', 'merges.log'), 'utf-8').trim().split('\n');
-    expect(ref2vaLog).toEqual(['MysticXXX_MMH3-V4-ref2va.safetensors', 'minimax_h3_turbo_v4_step600_ema.safetensors']);
-    // 脏文件被清(每个 transformer 只在融合前删一次)
-    expect(existsSync(join(OUT_MT, 'FL2VA', 'transformer', 'STALE.safetensors'))).toBe(false);
-    // ⚠️ 关键:第一次 merge 的成果在第二次 merge 后还在(顺序删除会把风格融进去的成果清掉)
-    expect(existsSync(join(OUT_MT, 'FL2VA', 'transformer', 'merges.log'))).toBe(true);
-    expect(readFileSync(join(OUT_MT, 'FL2VA', 'transformer', 'shard-1.safetensors'), 'utf-8')).toBe('base-FL2VA-1');
-    // 最后一次融合是 turbo
-    expect(readFileSync(join(OUT_MT, 'FL2VA', 'transformer', 'merged.marker'), 'utf-8')).toBe('minimax_h3_turbo_v4_step600_ema.safetensors');
-    // status 视角:四条 LoRA 条目,turbo 按 dir 解析到 turbo-lora/
+    expect((await b.build('mystic-turbo')).ok).toBe(true);
+    for (const sub of ['FL2VA', 'Ref2VA'] as const) {
+      const text = readFileSync(join(out, sub, 'lora.txt'), 'utf8');
+      const style = join(LORA_DIR, sub === 'FL2VA' ? 'MysticXXX_MMH3-V4.safetensors' : 'MysticXXX_MMH3-V4-ref2va.safetensors');
+      expect(text.indexOf(style)).toBeGreaterThanOrEqual(0);
+      expect(text.indexOf(turbo)).toBeGreaterThan(text.indexOf(style));
+      expect(lstatSync(join(out, sub, 'transformer')).isSymbolicLink()).toBe(true);
+    }
+    expect(existsSync(join(out, 'FL2VA', 'transformer', 'STALE.safetensors'))).toBe(false);
     const st = b.status('mystic-turbo');
-    expect(st.mergedReady).toBe(true);
+    expect(st).toMatchObject({ mode: 'manifest', mergedReady: true });
     expect(st.loras).toHaveLength(4);
     expect(st.loras.filter((l) => l.fileName.startsWith('minimax_h3_turbo')).every((l) => l.exists)).toBe(true);
   });
 });
 
-describe('buildLocal · 本地单 LoRA 直接安装', () => {
+describe('buildLocal · 本地 LoRA 运行时安装', () => {
   it('名称只允许安全目录名，产物固定在 h3 根目录下', () => {
     expect(localLoraPackDirName('MiniMax-H3-custom.safetensors')).toBe('MiniMax-H3-custom');
     expect(localLoraPackDirName('我的 加速包')).toBe('我的 加速包');
@@ -244,38 +240,34 @@ describe('buildLocal · 本地单 LoRA 直接安装', () => {
     expect(localLoraOutDir('MiniMax-H3-custom')).toBe(join(H3_ROOT, 'MiniMax-H3-custom'));
   });
 
-  it('FL2VA 单目标：只复制并融合该变体，不伪造 Ref2VA', async () => {
+  it('FL2VA 单目标只创建该分区软链与清单，不伪造 Ref2VA', async () => {
     makeBaseModel();
-    writeFileSync(SCRIPT, FAKE_SCRIPT);
     const lora = join(H3_ROOT, 'custom-fl2va.safetensors');
     writeFakeSafetensors(lora);
     const outDir = join(H3_ROOT, 'MiniMax-H3-custom-fl2va');
     rmSync(outDir, { recursive: true, force: true });
-    const b = new H3StyleModelBuilder(() => {});
-    const r = await b.buildLocal({ packId: 'local-lora-install', name: 'MiniMax-H3-custom-fl2va', loraPath: lora, target: 'FL2VA' });
+    const r = await new H3StyleModelBuilder(() => {}).buildLocal({ packId: 'local-lora-install', name: 'MiniMax-H3-custom-fl2va', loraPath: lora, target: 'FL2VA' });
     expect(r).toEqual({ ok: true, outDir });
-    expect(existsSync(join(outDir, 'FL2VA', 'model_index.json'))).toBe(true);
-    expect(readFileSync(join(outDir, 'FL2VA', 'transformer', 'merged.marker'), 'utf-8')).toBe('custom-fl2va.safetensors');
+    expect(lstatSync(join(outDir, 'FL2VA', 'transformer')).isSymbolicLink()).toBe(true);
+    expect(readFileSync(join(outDir, 'FL2VA', 'lora.txt'), 'utf8')).toContain(`${lora}:1.000`);
     expect(existsSync(join(outDir, 'Ref2VA'))).toBe(false);
   });
 
-  it('both：同一 LoRA 分别融合到两个 transformer', async () => {
+  it('both：同一 LoRA 分别写入两个分区清单（不是同一清单重复条目）', async () => {
     makeBaseModel();
-    writeFileSync(SCRIPT, FAKE_SCRIPT);
     const lora = join(H3_ROOT, 'custom-both.safetensors');
     writeFakeSafetensors(lora);
     const outDir = join(H3_ROOT, 'MiniMax-H3-custom-both');
     rmSync(outDir, { recursive: true, force: true });
-    const b = new H3StyleModelBuilder(() => {});
-    const r = await b.buildLocal({ packId: 'local-lora-install', name: 'MiniMax-H3-custom-both', loraPath: lora, target: 'both' });
+    const r = await new H3StyleModelBuilder(() => {}).buildLocal({ packId: 'local-lora-install', name: 'MiniMax-H3-custom-both', loraPath: lora, target: 'both' });
     expect(r.ok).toBe(true);
-    expect(readFileSync(join(outDir, 'FL2VA', 'transformer', 'merged.marker'), 'utf-8')).toBe('custom-both.safetensors');
-    expect(readFileSync(join(outDir, 'Ref2VA', 'transformer', 'merged.marker'), 'utf-8')).toBe('custom-both.safetensors');
+    for (const sub of ['FL2VA', 'Ref2VA']) {
+      expect(readFileSync(join(outDir, sub, 'lora.txt'), 'utf8')).toContain(`${lora}:1.000`);
+    }
   });
 
   it('已有目录拒绝覆盖；非法 LoRA 不创建产物', async () => {
     makeBaseModel();
-    writeFileSync(SCRIPT, FAKE_SCRIPT);
     const lora = join(H3_ROOT, 'custom-valid.safetensors');
     writeFakeSafetensors(lora);
     const outDir = join(H3_ROOT, 'MiniMax-H3-existing');
@@ -285,7 +277,7 @@ describe('buildLocal · 本地单 LoRA 直接安装', () => {
     const refused = await b.buildLocal({ packId: 'local-lora-install', name: 'MiniMax-H3-existing', loraPath: lora, target: 'FL2VA' });
     expect(refused.ok).toBe(false);
     expect(refused.error).toContain('未覆盖');
-    expect(readFileSync(join(outDir, 'keep.txt'), 'utf-8')).toBe('do-not-delete');
+    expect(readFileSync(join(outDir, 'keep.txt'), 'utf8')).toBe('do-not-delete');
 
     const badOut = join(H3_ROOT, 'MiniMax-H3-invalid-lora');
     rmSync(badOut, { recursive: true, force: true });
@@ -299,60 +291,193 @@ describe('buildLocal · 本地单 LoRA 直接安装', () => {
 
   it('输出路径只由名称派生,拒绝目录穿越名称', async () => {
     makeBaseModel();
-    writeFileSync(SCRIPT, FAKE_SCRIPT);
     const lora = join(H3_ROOT, 'custom-safe.safetensors');
     writeFakeSafetensors(lora);
-    const b = new H3StyleModelBuilder(() => {});
-    const r = await b.buildLocal({ packId: 'local-lora-install', name: '../escape', loraPath: lora, target: 'FL2VA' });
+    const r = await new H3StyleModelBuilder(() => {}).buildLocal({ packId: 'local-lora-install', name: '../escape', loraPath: lora, target: 'FL2VA' });
     expect(r.ok).toBe(false);
     expect(r.error).toContain('名称不能包含路径分隔符');
     expect(existsSync(join(tmpRoot, 'escape'))).toBe(false);
   });
 
-  it('融合失败自动清理本次半成品,随后可用同名重试', async () => {
+  it('清单路径含换行会失败并清理半成品，随后可用同名重试', async () => {
     makeBaseModel();
-    const lora = join(H3_ROOT, 'custom-retry.safetensors');
-    writeFakeSafetensors(lora);
+    const badLora = join(H3_ROOT, 'custom-\nretry.safetensors');
+    writeFakeSafetensors(badLora);
     const outDir = join(H3_ROOT, 'MiniMax-H3-retry');
     rmSync(outDir, { recursive: true, force: true });
-    writeFileSync(SCRIPT, 'raise SystemExit(7)\n');
     const b = new H3StyleModelBuilder(() => {});
-    const failed = await b.buildLocal({ packId: 'local-lora-install', name: 'MiniMax-H3-retry', loraPath: lora, target: 'FL2VA' });
+    const failed = await b.buildLocal({ packId: 'local-lora-install', name: 'MiniMax-H3-retry', loraPath: badLora, target: 'FL2VA' });
     expect(failed.ok).toBe(false);
+    expect(failed.error).toContain('lora.txt');
     expect(failed.error).toContain('同名重试');
     expect(existsSync(outDir)).toBe(false);
 
-    writeFileSync(SCRIPT, FAKE_SCRIPT);
-    const retried = await b.buildLocal({ packId: 'local-lora-install', name: 'MiniMax-H3-retry', loraPath: lora, target: 'FL2VA' });
+    const goodLora = join(H3_ROOT, 'custom-retry.safetensors');
+    writeFakeSafetensors(goodLora);
+    const retried = await b.buildLocal({ packId: 'local-lora-install', name: 'MiniMax-H3-retry', loraPath: goodLora, target: 'FL2VA' });
     expect(retried).toEqual({ ok: true, outDir });
-    expect(existsSync(join(outDir, 'FL2VA', 'transformer', 'merged.marker'))).toBe(true);
+    expect(existsSync(join(outDir, 'FL2VA', 'lora.txt'))).toBe(true);
   });
 
-  it('取消后也清理半成品,不阻挡同名重装', async () => {
+  it('同一分区重复 LoRA 在删除旧产物之前拒绝', () => {
     makeBaseModel();
-    const lora = join(H3_ROOT, 'custom-cancel.safetensors');
+    const lora = join(H3_ROOT, 'custom-duplicate.safetensors');
     writeFakeSafetensors(lora);
-    const outDir = join(H3_ROOT, 'MiniMax-H3-cancel');
-    rmSync(outDir, { recursive: true, force: true });
-    writeFileSync(SCRIPT, 'import time\ntime.sleep(30)\n');
-    const b = new H3StyleModelBuilder(() => {});
-    const pending = b.buildLocal({ packId: 'local-lora-install', name: 'MiniMax-H3-cancel', loraPath: lora, target: 'FL2VA' });
-    let cancelled = false;
-    for (let i = 0; i < 200; i++) {
-      if (b.cancel().ok) {
-        cancelled = true;
-        break;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    expect(cancelled).toBe(true);
-    const failed = await pending;
-    expect(failed.ok).toBe(false);
-    expect(failed.error).toContain('同名重试');
-    expect(existsSync(outDir)).toBe(false);
+    const outComponent = join(H3_ROOT, 'duplicate-output', 'FL2VA');
+    mkdirSync(join(outComponent, 'transformer'), { recursive: true });
+    writeFileSync(join(outComponent, 'transformer', 'keep'), 'keep');
+    expect(() => linkTransformerAndManifest({
+      deploymentRoot: H3_ROOT,
+      outputRoot: join(H3_ROOT, 'duplicate-output'),
+      outComponent,
+      baseComponent: join(BASE, 'FL2VA'),
+      loraPaths: [lora, lora],
+    })).toThrow(/重复登记/);
+    expect(readFileSync(join(outComponent, 'transformer', 'keep'), 'utf8')).toBe('keep');
+  });
 
-    writeFileSync(SCRIPT, FAKE_SCRIPT);
-    const retried = await b.buildLocal({ packId: 'local-lora-install', name: 'MiniMax-H3-cancel', loraPath: lora, target: 'FL2VA' });
-    expect(retried).toEqual({ ok: true, outDir });
+  it('输出与底模 transformer 同路径时同步拒绝，绝不递归删除底模', () => {
+    makeBaseModel();
+    const baseComponent = join(BASE, 'FL2VA');
+    const lora = join(H3_ROOT, 'custom-same-path.safetensors');
+    writeFakeSafetensors(lora);
+    expect(() => linkTransformerAndManifest({
+      deploymentRoot: H3_ROOT,
+      outputRoot: BASE,
+      outComponent: baseComponent,
+      baseComponent,
+      loraPaths: [lora],
+    })).toThrow(/底模路径不得相同或互相包含|输出 transformer 与底模/);
+    expect(readFileSync(join(baseComponent, 'transformer', 'shard-1.safetensors'), 'utf8')).toBe('base-FL2VA-1');
+  });
+
+  it('产物根软链到底模时在写盘前拒绝，底模权重不动', () => {
+    makeBaseModel();
+    const outputRoot = join(H3_ROOT, 'aliased-output-root');
+    rmSync(outputRoot, { recursive: true, force: true });
+    symlinkSync(BASE, outputRoot, 'dir');
+    const lora = join(H3_ROOT, 'custom-alias-root.safetensors');
+    writeFakeSafetensors(lora);
+    expect(() => linkTransformerAndManifest({
+      deploymentRoot: H3_ROOT,
+      outputRoot,
+      outComponent: join(outputRoot, 'FL2VA'),
+      baseComponent: join(BASE, 'FL2VA'),
+      loraPaths: [lora],
+    })).toThrow(/产物根不得是软链/);
+    expect(readFileSync(join(BASE, 'FL2VA', 'transformer', 'shard-1.safetensors'), 'utf8')).toBe('base-FL2VA-1');
+  });
+
+  it('分区目录软链到底模时同样拒绝，不靠 resolve 字面路径判断', () => {
+    makeBaseModel();
+    const outputRoot = join(H3_ROOT, 'aliased-component-root');
+    rmSync(outputRoot, { recursive: true, force: true });
+    mkdirSync(outputRoot, { recursive: true });
+    symlinkSync(join(BASE, 'FL2VA'), join(outputRoot, 'FL2VA'), 'dir');
+    const lora = join(H3_ROOT, 'custom-alias-component.safetensors');
+    writeFakeSafetensors(lora);
+    expect(() => linkTransformerAndManifest({
+      deploymentRoot: H3_ROOT,
+      outputRoot,
+      outComponent: join(outputRoot, 'FL2VA'),
+      baseComponent: join(BASE, 'FL2VA'),
+      loraPaths: [lora],
+    })).toThrow(/分区目录不得是软链/);
+    expect(readFileSync(join(BASE, 'FL2VA', 'transformer', 'shard-1.safetensors'), 'utf8')).toBe('base-FL2VA-1');
+  });
+
+  it('第二分区失败时回滚第一分区，旧 transformer 与旧清单都恢复', () => {
+    makeBaseModel();
+    const outputRoot = join(H3_ROOT, 'rollback-output');
+    rmSync(outputRoot, { recursive: true, force: true });
+    mkdirSync(join(outputRoot, 'FL2VA', 'transformer'), { recursive: true });
+    writeFileSync(join(outputRoot, 'FL2VA', 'transformer', 'old-weights'), 'old-baked');
+    writeFileSync(join(outputRoot, 'FL2VA', 'lora.txt'), 'old-manifest\n');
+    const lora = join(H3_ROOT, 'custom-transaction.safetensors');
+    writeFakeSafetensors(lora);
+    const first = linkTransformerAndManifest({
+      deploymentRoot: H3_ROOT,
+      outputRoot,
+      outComponent: join(outputRoot, 'FL2VA'),
+      baseComponent: join(BASE, 'FL2VA'),
+      loraPaths: [lora],
+    });
+    expect(lstatSync(join(outputRoot, 'FL2VA', 'transformer')).isSymbolicLink()).toBe(true);
+    expect(() => linkTransformerAndManifest({
+      deploymentRoot: H3_ROOT,
+      outputRoot,
+      outComponent: join(outputRoot, 'Ref2VA'),
+      baseComponent: join(BASE, 'Ref2VA'),
+      loraPaths: [join(H3_ROOT, 'missing-second.safetensors')],
+    })).toThrow(/LoRA 文件不存在/);
+    expect(rollbackRuntimeLoraLinks([first])).toEqual([]);
+    expect(lstatSync(join(outputRoot, 'FL2VA', 'transformer')).isSymbolicLink()).toBe(false);
+    expect(readFileSync(join(outputRoot, 'FL2VA', 'transformer', 'old-weights'), 'utf8')).toBe('old-baked');
+    expect(readFileSync(join(outputRoot, 'FL2VA', 'lora.txt'), 'utf8')).toBe('old-manifest\n');
+  });
+
+  it('所有分区 verify 后 commit 才删除旧备份', () => {
+    makeBaseModel();
+    const outputRoot = join(H3_ROOT, 'commit-output');
+    rmSync(outputRoot, { recursive: true, force: true });
+    const lora = join(H3_ROOT, 'custom-commit.safetensors');
+    writeFakeSafetensors(lora);
+    const transactions = (['FL2VA', 'Ref2VA'] as const).map((sub) => {
+      mkdirSync(join(outputRoot, sub, 'transformer'), { recursive: true });
+      writeFileSync(join(outputRoot, sub, 'transformer', 'old'), `old-${sub}`);
+      return linkTransformerAndManifest({
+        deploymentRoot: H3_ROOT,
+        outputRoot,
+        outComponent: join(outputRoot, sub),
+        baseComponent: join(BASE, sub),
+        loraPaths: [lora],
+      });
+    });
+    expect(commitRuntimeLoraLinks(transactions)).toEqual([]);
+    for (const sub of ['FL2VA', 'Ref2VA']) {
+      expect(lstatSync(join(outputRoot, sub, 'transformer')).isSymbolicLink()).toBe(true);
+      expect(existsSync(join(outputRoot, sub, 'transformer', 'old'))).toBe(false);
+      expect(readFileSync(join(outputRoot, sub, 'lora.txt'), 'utf8')).toContain(`${lora}:1.000`);
+    }
+  });
+
+  it('底模 transformer 含烘培标记时拒绝叠加清单，且不删除底模', async () => {
+    makeBaseModel();
+    const marker = join(BASE, 'FL2VA', 'transformer', '.lora_manifest.json');
+    writeFileSync(marker, '{}');
+    const lora = join(H3_ROOT, 'custom-double.safetensors');
+    writeFakeSafetensors(lora);
+    const outDir = join(H3_ROOT, 'MiniMax-H3-double');
+    rmSync(outDir, { recursive: true, force: true });
+    const r = await new H3StyleModelBuilder(() => {}).buildLocal({ packId: 'local-lora-install', name: 'MiniMax-H3-double', loraPath: lora, target: 'FL2VA' });
+    expect(r.ok).toBe(false);
+    expect(r.error).toContain('烘培');
+    expect(readFileSync(marker, 'utf8')).toBe('{}');
+    rmSync(marker, { force: true });
+  });
+
+  it('Image：复制根级 vae，软链根级 transformer 并写根级 lora.txt', async () => {
+    writeFakeH3();
+    const imageBase = join(H3_ROOT, 'Configured-H3-Image-Base');
+    mkdirSync(join(imageBase, 'transformer'), { recursive: true });
+    mkdirSync(join(imageBase, 'vae'), { recursive: true });
+    writeFileSync(join(imageBase, 'transformer', 'image-shard.safetensors'), 'base-image');
+    writeFileSync(join(imageBase, 'vae', 'config.json'), '{"model":"image-vae"}');
+    const lora = join(H3_ROOT, 'custom-image.safetensors');
+    writeFakeSafetensors(lora);
+    const outDir = join(H3_ROOT, 'MiniMax-H3-Image-custom');
+    rmSync(outDir, { recursive: true, force: true });
+    const events: string[] = [];
+    const b = new H3StyleModelBuilder((ev) => events.push(ev.stage), () => imageBase);
+    const r = await b.buildLocal({ packId: 'local-lora-install', name: 'MiniMax-H3-Image-custom', loraPath: lora, target: 'Image' });
+    expect(r).toEqual({ ok: true, outDir });
+    expect(readFileSync(join(outDir, 'vae', 'config.json'), 'utf8')).toBe('{"model":"image-vae"}');
+    expect(lstatSync(join(outDir, 'transformer')).isSymbolicLink()).toBe(true);
+    expect(readFileSync(join(outDir, 'lora.txt'), 'utf8')).toContain(`${lora}:1.000`);
+    expect(readFileSync(join(outDir, 'transformer', 'image-shard.safetensors'), 'utf8')).toBe('base-image');
+    expect(existsSync(join(outDir, 'FL2VA'))).toBe(false);
+    expect(existsSync(join(outDir, 'Image'))).toBe(false);
+    expect(events).toContain('link');
+    expect(events).not.toContain('merge-Image');
   });
 });

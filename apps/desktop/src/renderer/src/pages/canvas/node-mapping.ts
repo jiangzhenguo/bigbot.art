@@ -104,6 +104,9 @@ export function makeInitialData(t: NodeTag): Record<string, unknown> {
     case 'frame-grab':
       // 从视频截一帧导出为图片资源:默认取首帧(与 Agent frames.extract 的默认一致)
       return { mode: 'first' };
+    case 'video-depth':
+      // 深度估计默认 MPS;输入由连线或检查器 Asset ID 提供
+      return { device: 'mps' };
     case 'shot':
       return {
         engine: 'h3c',

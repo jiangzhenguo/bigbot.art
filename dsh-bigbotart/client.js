@@ -6,7 +6,7 @@ window.__ModuleLoader__.load({
     const NS = 'bigbotart'
     const ENTRY_ID = 'bigbotart'
     /** 插件版本（与 package.json 保持一致；设置页显示，便于确认更新是否生效）。 */
-    const PLUGIN_VERSION = '0.1.7'
+    const PLUGIN_VERSION = '0.1.8'
 
     const zh = {
       nav: 'BigBotArt 桥接',

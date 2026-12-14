@@ -65,6 +65,7 @@ const BY_KIND: Record<string, Record<string, PortEntry>> = {
     audio: ['input-audio', '输入音频 · 抽成片的音轨'],
     // 🆕 成片 → 视频配音(CosyVoice3:画面 stream-copy 不动,只换/混音轨)
     dub: ['input-video', '输入视频 · 待配音成片'],
+    depth: ['input-video', '输入视频 · 成片估深度(近亮远暗)'],
     timeline: ['clip', '视频片段 · 整段入轨'],
   },
   'image-gen': {
@@ -145,6 +146,7 @@ const BY_KIND: Record<string, Record<string, PortEntry>> = {
     vupscale: ['input', '输入视频 · 链式二次增强'],
     audio: ['input-audio', '输入音频 · 抽增强成片的音轨'],
     dub: ['input-video', '输入视频 · 增强成片配音'],
+    depth: ['input-video', '输入视频 · 增强成片估深度'],
     timeline: ['clip', '增强成片 · 整段入轨'],
   },
   'image-crop': {
@@ -206,7 +208,21 @@ const BY_KIND: Record<string, Record<string, PortEntry>> = {
     vupscale: ['input', '输入视频 · 配音成片再增强'],
     audio: ['input-audio', '输入音频 · 抽配音成片的音轨'],
     dub: ['input-video', '输入视频 · 换一版旁白重配'],
+    depth: ['input-video', '输入视频 · 配音成片估深度'],
     timeline: ['clip', '配音成片 · 整段入轨'],
+  },
+  /* 深度灰度:Depth Anything 相对深度 mp4(近亮远暗)。不提供 first-frame。可再接一条深度。 */
+  'video-depth': {
+    shot: [
+      ['ref-video', '参考视频 · 深度成片作风格/动作参考'],
+      ['ref-audio', '音频参考 · 深度成片的内嵌音轨'],
+    ],
+    grab: ['input-video', '输入视频 · 从深度成片取帧'],
+    vupscale: ['input', '输入视频 · 深度成片再增强'],
+    audio: ['input-audio', '输入音频 · 抽深度成片的音轨'],
+    dub: ['input-video', '输入视频 · 深度成片配音'],
+    depth: ['input-video', '输入视频 · 再估一次深度'],
+    timeline: ['clip', '深度成片 · 整段入轨'],
   },
   /* 🆕 文生语音(CosyVoice3 tts):wav 只有两个去处 —— 镜头的 --ref-audio,
      或另一条配音的参考音色(同一音色复用)。 */
@@ -245,6 +261,7 @@ const BY_KIND: Record<string, Record<string, PortEntry>> = {
     vupscale: ['input', '输入视频 · 成片再增强(超分/修脸)'],
     audio: ['input-audio', '输入音频 · 抽成片的音轨'],
     dub: ['input-video', '输入视频 · 成片配音'],
+    depth: ['input-video', '输入视频 · 成片估深度(近亮远暗)'],
     timeline: ['clip', '成片 · 整段入轨'],
     doc: ['prompt', '文档引用'],
   },
@@ -262,8 +279,8 @@ const BY_TARGET: Record<string, PortRow> = {
  *  frame-grab 产出的就是 PNG,故与其它图片产物同类 —— 它正是「视频 → 图片」的合法转换点。 */
 export const IMAGE_KINDS = ['image-gen', 'image-edit', 'image-upscale', 'image-crop', 'image-stitch', 'image-split', 'frame-grab'];
 
-/** 视频产物类节点(视频直通:产物是 mp4,不能当静帧用;timeline 成片 / video-dub 配音成片同 —— 与 shared VIDEO_KINDS 同口径) */
-export const VIDEO_KINDS = ['video-upscale', 'timeline', 'video-dub'];
+/** 视频产物类节点(视频直通:产物是 mp4,不能当静帧用;timeline 成片 / video-dub 配音成片 / video-depth 深度成片同 —— 与 shared VIDEO_KINDS 同口径) */
+export const VIDEO_KINDS = ['video-upscale', 'timeline', 'video-dub', 'video-depth'];
 
 /** 能收口到 workflow-output 的源(必须与 dispatch 的收集逻辑一致,否则弹窗会承诺不存在的边) */
 const COLLECTABLE_KINDS = ['shot', 'director', 'audio-ref', 'tts-gen', 'asset', ...IMAGE_KINDS, ...VIDEO_KINDS];
@@ -335,6 +352,7 @@ export const KIND_TO_TAGID: Record<string, string> = {
   'audio-ref': 'audio',
   'video-dub': 'dub',
   'tts-gen': 'tts',
+  'video-depth': 'depth',
   'workflow-input': 'wf-input',
   'workflow-output': 'wf-output',
 };
@@ -443,6 +461,7 @@ export function resolvePortOptions(
         grab: ['input-video', '输入视频 · 从素材取帧'],
         vupscale: ['input', '输入视频 · 超分/修脸源'],
         dub: ['input-video', '输入视频 · 素材配音'],
+        depth: ['input-video', '输入视频 · 素材估深度(近亮远暗)'],
         timeline: ['clip', '视频素材 · 入轨'],
       },
       audio: {

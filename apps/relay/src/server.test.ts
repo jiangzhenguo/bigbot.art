@@ -147,13 +147,22 @@ describe('中继认证与转发', () => {
 
     const [one, two] = await Promise.all([
       fetch(`${relay.url}/one`),
-      fetch(`${relay.url}/two?x=1`, { headers: { range: 'bytes=0-3', 'x-bba-tunnel-secret': 'spoof' } }),
+      fetch(`${relay.url}/two?x=1`, {
+        headers: {
+          range: 'bytes=0-3',
+          'x-bba-tunnel-secret': 'spoof',
+          authorization: 'Bearer user-pass-or-token',
+          'mcp-protocol-version': '2025-11-25',
+        },
+      }),
     ]);
     expect(await one.text()).toBe('/one');
     expect(two.status).toBe(200);
     expect(await two.text()).toBe('/two?x=1');
     const forwarded = [...paths.values()].find((head) => head.path.startsWith('/two'));
     expect(forwarded?.headers.range).toBe('bytes=0-3');
+    expect(forwarded?.headers.authorization).toBe('Bearer user-pass-or-token');
+    expect(forwarded?.headers['mcp-protocol-version']).toBe('2025-11-25');
     expect(forwarded?.headers['x-bba-tunnel-secret']).toBeUndefined();
     expect(forwarded?.headers['x-forwarded-proto']).toBeUndefined();
 

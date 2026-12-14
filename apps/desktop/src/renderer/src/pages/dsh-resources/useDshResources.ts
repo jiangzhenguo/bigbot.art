@@ -4,6 +4,7 @@ import {
   countDshJobs,
   errorMessage,
   filterDshJobs,
+  isExternalBridgeJob,
   mergeBridgeJobs,
   type DshMediaFilter,
   type DshStatusTab,
@@ -16,7 +17,7 @@ export interface DshNotice {
   text: string;
 }
 
-/** DSH 资源页唯一容器：分页、订阅、筛选、选择与所有真实桥接操作都收在这里。 */
+/** 生成任务页唯一容器：聚合 DSH / MCP / CLI 外部任务，分页、订阅、筛选与操作都在这里。 */
 export function useDshResources() {
   const [jobs, setJobs] = useState<BridgeJob[]>([]);
   const [total, setTotal] = useState(0);
@@ -25,7 +26,8 @@ export function useDshResources() {
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [tab, setTab] = useState<DshStatusTab>('active');
+  // 这个面板现在主要用来回看外部生成结果，默认停在「已生成」；在途/失败各有点击入口。
+  const [tab, setTab] = useState<DshStatusTab>('done');
   const [media, setMedia] = useState<DshMediaFilter>('all');
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -47,14 +49,15 @@ export function useDshResources() {
       else setLoading(true);
       setLoadError(null);
       try {
-        const page = await window.bigbotart.bridgeList({ source: 'dsh', limit: nextLimit });
+        // 不按 source 过滤：DSH / MCP(remote) / CLI 都聚到这个面板。
+        const page = await window.bigbotart.bridgeList({ limit: nextLimit });
         if (!aliveRef.current || requestId !== requestRef.current) return;
         setJobs((current) => mergeBridgeJobs(current, page.jobs));
         setTotal(page.total);
         setHasMore(page.hasMore);
         setLimit(nextLimit);
       } catch (error) {
-        console.error('加载 DSH 桥接任务失败', error);
+        console.error('加载生成任务失败', error);
         if (aliveRef.current && requestId === requestRef.current) setLoadError(errorMessage(error));
       } finally {
         if (aliveRef.current && requestId === requestRef.current) {
@@ -69,7 +72,7 @@ export function useDshResources() {
   useEffect(() => {
     aliveRef.current = true;
     const unsubscribe = window.bigbotart.onBridgeChanged((job) => {
-      if (job.source !== 'dsh') return;
+      if (!isExternalBridgeJob(job)) return;
       if (job.deleted) {
         setJobs((current) => current.filter((item) => item.id !== job.id));
         setTotal((current) => Math.max(0, current - 1));
@@ -108,7 +111,7 @@ export function useDshResources() {
   const visibleJobs = useMemo(() => filterDshJobs(jobs, { tab, media, query }), [jobs, tab, media, query]);
   const counts = useMemo(() => countDshJobs(jobs, { media, query }), [jobs, media, query]);
   const selectedJob = visibleJobs.find((job) => job.id === selectedId) ?? visibleJobs[0] ?? null;
-  const zoomJob = jobs.find((job) => job.id === zoomJobId && job.source === 'dsh') ?? null;
+  const zoomJob = jobs.find((job) => job.id === zoomJobId && isExternalBridgeJob(job)) ?? null;
 
   const runAction = useCallback(
     async (action: DshJobAction, job: BridgeJob) => {
@@ -184,7 +187,7 @@ export function useDshResources() {
         if (!result.ok) notify(result.error ?? '无法在访达中显示该文件', 'error');
         else notify('已在访达中显示');
       } catch (error) {
-        console.error(`DSH 任务操作失败:${action}`, error);
+        console.error(`生成任务操作失败:${action}`, error);
         notify(`${action === 'import' ? '存入资产库' : '操作'}失败：${errorMessage(error)}`, 'error');
       } finally {
         if (aliveRef.current) setBusyAction(null);

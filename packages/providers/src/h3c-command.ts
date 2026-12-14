@@ -14,6 +14,7 @@ import {
   VIDEO_TIER_PRESETS,
   type QualityTier,
 } from '@bigbotart/shared';
+import { h3RuntimeLoraDoubleBakeError, h3UsesRuntimeLora } from './h3-runtime-lora.js';
 
 export interface H3CliOptions {
   modelDir: string;
@@ -28,7 +29,7 @@ export interface H3CliOptions {
   seed: number;
   /** 秒数(24fps);给定时替代 frames 用 --seconds */
   seconds?: number;
-  /** SSD 流式读权重:内存紧张时开启,省 RAM 但更慢(默认关;64GB+ 实测关更快 ~30%) */
+  /** SSD 流式读权重(默认关)；运行时 LoRA 清单包会自动忽略，与加载时融合互斥。 */
   ssdStreaming?: boolean;
   /** 条件控制文件 */
   firstFrame?: string;
@@ -381,6 +382,12 @@ export function validateTier(options: Pick<H3CliOptions, 'steps' | 'layers' | 'r
 
 /** 把选项构造成 h3 CLI 参数数组 */
 export function buildH3Args(opts: H3CliOptions): string[] {
+  const runtimeTargets = ['FL2VA', 'Ref2VA'] as const;
+  const doubleBakeError = h3RuntimeLoraDoubleBakeError(opts.modelDir, runtimeTargets);
+  if (doubleBakeError) throw new Error(doubleBakeError);
+  // 运行时融合必须先得到完整权重，与逐层 SSD streaming 互斥。这里做最后一道命令层防呆，
+  // 队列/Provider 会另外打日志说明本次自动忽略开关，绝不把互斥 flag 交给 h3。
+  const manifestPack = h3UsesRuntimeLora(opts.modelDir, runtimeTargets);
   const { width, height } = clampDimension(opts.width, opts.height);
   const args: string[] = [];
   args.push('-d', opts.modelDir);
@@ -416,8 +423,11 @@ export function buildH3Args(opts: H3CliOptions): string[] {
   // 参考视频:默认 --ref-video(连源片内嵌音轨一起注入);勾「忽略音轨」走 --ref-silent-video
   if (opts.refVideo) args.push(opts.refVideoSilent === true ? '--ref-silent-video' : '--ref-video', opts.refVideo);
   if (opts.refAudio) args.push('--ref-audio', opts.refAudio);
-  if (opts.ssdStreaming === true) args.push('--ssd-streaming');
-  for (const e of opts.extra ?? []) args.push(e);
+  if (opts.ssdStreaming === true && !manifestPack) args.push('--ssd-streaming');
+  for (const e of opts.extra ?? []) {
+    if (manifestPack && e === '--ssd-streaming') continue;
+    args.push(e);
+  }
   args.push('-p', opts.prompt);
   args.push('-o', opts.outputPath);
   return args;

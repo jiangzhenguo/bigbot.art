@@ -1,7 +1,20 @@
-import type { BridgeJob } from '@bigbotart/shared';
+import type { BridgeJob, BridgeSource } from '@bigbotart/shared';
 
 export type DshStatusTab = 'active' | 'done' | 'failed';
 export type DshMediaFilter = 'all' | 'video' | 'image' | 'audio';
+
+/** 这个面板聚合所有外部桥接来源：DSH 插件、MCP(remote)、CLI。 */
+export const EXTERNAL_SOURCES: readonly BridgeSource[] = ['dsh', 'remote', 'cli'];
+
+export const SOURCE_LABEL: Record<BridgeSource, string> = {
+  dsh: 'DSH',
+  remote: 'MCP',
+  cli: 'CLI',
+};
+
+export function isExternalBridgeJob(job: Pick<BridgeJob, 'source'>): boolean {
+  return EXTERNAL_SOURCES.includes(job.source);
+}
 
 export const KIND_META: Record<BridgeJob['kind'], { media: Exclude<DshMediaFilter, 'all'>; label: string; badge: string }> = {
   'video.shot': { media: 'video', label: '视频镜头', badge: '视频' },
@@ -65,7 +78,7 @@ export function matchesSearch(job: BridgeJob, query: string): boolean {
 export function mergeBridgeJobs(current: readonly BridgeJob[], incoming: readonly BridgeJob[]): BridgeJob[] {
   const byId = new Map<string, BridgeJob>();
   for (const job of [...current, ...incoming]) {
-    if (job.source !== 'dsh' || job.deleted) continue;
+    if (!isExternalBridgeJob(job) || job.deleted) continue;
     const old = byId.get(job.id);
     if (!old || job.updatedAt >= old.updatedAt) byId.set(job.id, job);
   }
@@ -77,7 +90,7 @@ export function filterDshJobs(
   filters: { tab: DshStatusTab; media: DshMediaFilter; query: string },
 ): BridgeJob[] {
   return jobs
-    .filter((job) => job.source === 'dsh')
+    .filter(isExternalBridgeJob)
     .filter((job) => tabOf(job) === filters.tab)
     .filter((job) => filters.media === 'all' || mediaOf(job) === filters.media)
     .filter((job) => matchesSearch(job, filters.query))
@@ -93,7 +106,7 @@ export function countDshJobs(
   filters: { media: DshMediaFilter; query: string },
 ): Record<DshStatusTab, number> {
   const base = jobs
-    .filter((job) => job.source === 'dsh')
+    .filter(isExternalBridgeJob)
     .filter((job) => filters.media === 'all' || mediaOf(job) === filters.media)
     .filter((job) => matchesSearch(job, filters.query));
   return {

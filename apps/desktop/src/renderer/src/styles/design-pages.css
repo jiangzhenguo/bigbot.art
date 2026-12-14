@@ -1282,6 +1282,56 @@ body{background:radial-gradient(1100px 720px at 92% -10%, color-mix(in oklab,var
 .mck{width:16px;height:16px;border-radius:5px;border:1.5px solid var(--meta);flex:none;display:grid;place-items:center;font-size:11px;color:transparent;transition:all var(--motion-fast)}
 .mrow.on .mck{background:var(--accent);border-color:var(--accent);color:var(--accent-on)}
 .mfoot{display:flex;align-items:center;gap:10px;padding:12px 16px;border-top:1px solid var(--border-soft)}
+
+/* ── 图片提示词中英互译(Portal 到 body;双色由全局 token 自动适配) ── */
+.prompt-translate-ovl{padding:24px}
+.prompt-translate-card{width:min(1040px,calc(100vw - 48px));height:min(680px,calc(100vh - 48px));max-height:calc(100vh - 48px);background:var(--bg)}
+.prompt-translate-head{flex:none;padding:16px 18px}
+.prompt-translate-icon{width:34px;height:34px;display:grid;place-items:center;flex:none;border-radius:10px;color:var(--accent);background:color-mix(in oklab,var(--accent) 10%,transparent);border:1px solid color-mix(in oklab,var(--accent) 20%,transparent)}
+.prompt-translate-icon svg{width:19px;height:19px}
+.prompt-translate-heading{display:flex;flex-direction:column;gap:3px;min-width:0}
+.prompt-translate-heading b{font-size:14px}
+.prompt-translate-heading span{font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prompt-translate-close{margin-left:auto;width:32px;height:32px;cursor:pointer}
+.prompt-translate-close svg{width:15px;height:15px}
+.prompt-translate-close:disabled{opacity:.4;cursor:not-allowed}
+.prompt-translate-tip{flex:none;padding:9px 18px;border-bottom:1px solid var(--border-soft);font-size:11px;line-height:1.55;color:var(--muted);background:var(--surface-warm)}
+.prompt-translate-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;min-height:0;padding:16px 18px;overflow:auto}
+.prompt-translate-pane{min-width:0;min-height:0;display:flex;flex-direction:column;gap:9px;padding:12px;border:1px solid var(--border-soft);border-radius:var(--radius-md);background:var(--surface-warm)}
+.prompt-translate-label-row{display:flex;align-items:center;gap:8px;min-height:22px}
+.prompt-translate-label-row label{font-size:12px;font-weight:650;color:var(--fg);cursor:pointer}
+.prompt-translate-label-row span{font-size:10.5px;color:var(--muted)}
+.prompt-translate-label-row i{margin-left:auto;padding:2px 7px;border-radius:var(--radius-pill);font-size:10px;font-style:normal;color:var(--warn);background:color-mix(in oklab,var(--warn) 10%,transparent)}
+.prompt-translate-pane textarea{box-sizing:border-box;width:100%;flex:1;min-height:260px;resize:none;padding:11px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);outline:none;background:var(--bg);color:var(--fg);font-family:inherit;font-size:12.5px;line-height:1.65;transition:border-color var(--motion-fast),box-shadow var(--motion-fast)}
+.prompt-translate-pane textarea.mono{font-family:var(--font-mono)}
+.prompt-translate-pane textarea:focus-visible{border-color:var(--accent);box-shadow:var(--focus-ring)}
+.prompt-translate-pane textarea:disabled{opacity:.68;cursor:wait}
+.prompt-translate-pane-foot{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.prompt-translate-pane-foot>span{font-size:10.5px;color:var(--meta)}
+.prompt-translate-pane-foot .btn,.prompt-translate-foot .btn{min-height:34px;display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer}
+.prompt-translate-card .btn{padding:7px 13px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-warm);color:var(--fg);font-size:11.5px;font-weight:550;text-align:center;transition:background var(--motion-fast),border-color var(--motion-fast)}
+.prompt-translate-card .btn-s:hover:not(:disabled){background:var(--bg);border-color:var(--meta)}
+.prompt-translate-card .btn-p{border-color:var(--fg);background:var(--fg);color:var(--bg)}
+.prompt-translate-card .btn-p:hover:not(:disabled){background:color-mix(in oklab,var(--fg) 88%,var(--bg))}
+.prompt-translate-card button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.prompt-translate-card button:disabled{opacity:.45;cursor:not-allowed}
+.prompt-translate-status{flex:none;min-height:34px;display:flex;align-items:center;padding:0 18px 8px;font-size:11px;line-height:1.5;color:var(--muted)}
+.prompt-translate-error{color:var(--danger)}
+.prompt-translate-foot{flex:none;padding:12px 18px}
+.prompt-translate-foot>span{margin-right:auto;font-size:10.5px;color:var(--meta)}
+@media (max-width:760px){
+  .prompt-translate-ovl{padding:12px}
+  .prompt-translate-card{width:calc(100vw - 24px);height:calc(100vh - 24px);max-height:calc(100vh - 24px)}
+  .prompt-translate-grid{grid-template-columns:1fr;overflow:auto}
+  .prompt-translate-pane{min-height:250px}
+  .prompt-translate-pane textarea{min-height:170px}
+  .prompt-translate-foot>span{display:none}
+}
+@media (prefers-reduced-motion:reduce){
+  .prompt-translate-card *{transition-duration:.01ms!important}
+  .prompt-translate-card .spin{animation:none}
+}
+
 /* 添加模型:API 拉取态(#mdlRefresh → .mdl-refresh,含 .spinning 与 :disabled) */
 .mdl-meta{display:flex;align-items:center;gap:8px;padding:7px 16px;border-bottom:1px solid var(--border-soft);font-size:11px;color:var(--muted)}
 .mdl-meta .mono{font-size:10.5px}
@@ -2002,7 +2052,7 @@ html,body{height:100%;overflow:hidden}
   .app-loading-spin{width:26px;height:26px}
 }
 
-/* ═══ 页面:DSH 资源(仅桥接任务,与画布队列隔离) ═══ */
+/* ═══ 页面:生成任务(DSH / MCP / CLI 外部任务,与画布队列隔离) ═══ */
 .pg-dsh-resources *, .pg-dsh-resources *::before, .pg-dsh-resources *::after{box-sizing:border-box}
 .pg-dsh-resources{min-height:100vh;background:var(--bg);color:var(--fg);font-family:var(--font-body);font-size:var(--text-sm);line-height:var(--leading-body);-webkit-font-smoothing:antialiased}
 .pg-dsh-resources button{font:inherit;cursor:pointer;border:0;background:none;color:inherit;padding:0;text-align:left}
@@ -2071,7 +2121,9 @@ html,body{height:100%;overflow:hidden}
 .dsh-list-head{padding:14px 16px 10px;border-bottom:1px solid var(--border-soft);display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex:none}
 .dsh-list-head h2{margin:0;font-family:var(--font-display);font-size:var(--text-lg);font-weight:600;letter-spacing:var(--tracking-display)}
 .dsh-list-head span{font-size:11px;color:var(--muted)}
-.dsh-list-scroll{flex:1;min-height:0;overflow:auto;padding:12px;display:grid;grid-template-columns:repeat(auto-fill,minmax(176px,1fr));gap:10px;align-content:start}
+/* 隐式网格行默认 auto 会在固定高度的滚动容器里被压小；卡片 overflow:hidden 又允许最小高为 0,
+   结果所有卡片挤在一屏、scrollHeight 等于 clientHeight。固定每行自然高,超出才形成滚动区。 */
+.dsh-list-scroll{flex:1;min-height:0;overflow:auto;padding:12px;display:grid;grid-template-columns:repeat(auto-fill,minmax(176px,1fr));grid-auto-rows:max-content;gap:10px;align-content:start}
 .dsh-list-scroll > *{min-width:0}
 .dsh-job-card{display:flex;flex-direction:column;overflow:hidden;border-radius:14px;border:1px solid var(--border-soft);background:var(--bg);min-width:0;transition:border-color var(--motion-fast),box-shadow var(--motion-fast)}
 .dsh-job-card:hover{border-color:var(--border);box-shadow:var(--elev-raised)}

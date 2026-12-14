@@ -3,7 +3,7 @@
  * 提示词 + 负向提示词 + 模型下拉 + 画幅预设 + 采样滑块 + seed chips + 生成行动 + 产物预览
  * + ref-image 入边展示(与 image-edit 同卡 · × 删边)
  */
-import React from 'react';
+import React, { useState } from 'react';
 import type { RenderJob } from '@bigbotart/shared';
 import type { CanvasNode } from '../types';
 import { ImagePreview } from './ImagePreview';
@@ -17,6 +17,8 @@ import { GenStatePanel } from './GenState';
 import { AspectPresets, SeedEditor, StepsGuidanceField, ActionBar, RefImagesCard, resolveRefImages, H3_IMAGE_EXTRA_RESOLUTIONS } from './image-ui';
 import { previewUrlOf } from '../media';
 import { SaveToLibraryButton } from './SaveToLibraryButton';
+import { PromptTranslationDialog } from './PromptTranslationDialog';
+import { H3ImageLoraField, type H3ImageLoraValue } from './H3ImageLoraField';
 
 export interface ImageGenInspectorProps {
   node: CanvasNode;
@@ -78,7 +80,12 @@ export function ImageGenInspector(p: ImageGenInspectorProps) {
 
   const running = jobs.some((j) => j.nodeId === node.id && j.status === 'running');
   const h3Image = isH3ImageModel(model);
+  const h3ImageLora = (d.lora ?? {}) as H3ImageLoraValue;
   const modelReady = useImageModelReady(model);
+  const [translationOpen, setTranslationOpen] = useState(false);
+  const promptZh = String(d.promptZh ?? '');
+  const promptTranslationSource = String(d.promptTranslationSource ?? '');
+  const promptChangedAfterTranslation = !!promptZh.trim() && promptTranslationSource !== prompt;
 
   const onDownloadModel = () => {
     if (h3Image) { toastMsg('MiniMax H3 Image 请先到「设置 → 引擎」配置图像模型与文本编码器目录'); return; }
@@ -131,7 +138,21 @@ export function ImageGenInspector(p: ImageGenInspectorProps) {
 
       <div style={running ? { opacity: 0.55, pointerEvents: 'none' } : undefined}>
         <div className="f-sec">
-          <div className="f-sec-h"><span className="lbl">提示词</span></div>
+          <div className="f-sec-h" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span className="lbl">提示词</span>
+            <button
+              type="button"
+              className="btn btn-s btn-sm"
+              style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 5 }}
+              onClick={() => setTranslationOpen(true)}
+            >
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth={1.7} aria-hidden="true">
+                <path d="M4 5h9M8.5 3v2M6 5c.7 4.4 3.2 7.5 7 9M11 5c-.8 3.5-3 6.2-6 7.5" />
+                <path d="m12.5 20 3.5-9 3.5 9M14 17h4M19 20h2" />
+              </svg>
+              中英翻译
+            </button>
+          </div>
           <textarea
             className="f-ta"
             rows={4}
@@ -171,6 +192,14 @@ export function ImageGenInspector(p: ImageGenInspectorProps) {
           </div>
         ) : null}
       </div>
+
+      {h3Image ? (
+        <H3ImageLoraField
+          value={h3ImageLora}
+          disabled={running}
+          onChange={(lora) => setData({ lora })}
+        />
+      ) : null}
 
       <AspectPresets
         width={w}
@@ -237,6 +266,23 @@ export function ImageGenInspector(p: ImageGenInspectorProps) {
         primaryIcon={hasTake ? 'regen' : 'gen'}
         disabled={running}
       />
+
+      {translationOpen ? (
+        <PromptTranslationDialog
+          key={node.id}
+          nodeTitle={node.title}
+          projectId={projectId}
+          initialEnglish={prompt}
+          initialChinese={promptZh}
+          initialEnglishDirty={promptChangedAfterTranslation}
+          onClose={() => setTranslationOpen(false)}
+          onSave={({ english, chinese }) => {
+            setData({ prompt: english, promptZh: chinese, promptTranslationSource: english });
+            setTranslationOpen(false);
+            toastMsg('提示词与中文翻译已保存');
+          }}
+        />
+      ) : null}
     </div>
   );
 }

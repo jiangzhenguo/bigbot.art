@@ -920,3 +920,54 @@ describe('CosyVoice3 · B 层引用推导(Agent/主进程与渲染层同口径)'
     expect(deriveAudioRefSource(nodes, [edge('d', 'ar', 'input-audio')], 'ar')).toBe('/out/d.mp4');
   });
 });
+
+describe('video-depth · 输入端口与产物仍是视频', () => {
+  const gray = (id = 'g'): EdgeNodeMin => ({ id, kind: 'video-depth', data: { resultPath: `/out/${id}.mp4` } });
+  const videoNode = (id: string, kind: string): EdgeNodeMin => ({
+    id,
+    kind,
+    data: { resultPath: `/out/${id}.mp4` },
+  });
+
+  it('shot / 视频 asset / timeline / video-upscale / video-dub / video-depth → gray 为 input-video', () => {
+    const dst = gray();
+    for (const src of [
+      shotNode('s'),
+      assetNode('av', 'video'),
+      videoNode('tl', 'timeline'),
+      videoNode('vu', 'video-upscale'),
+      videoNode('dub', 'video-dub'),
+      gray('g0'),
+    ]) {
+      expect(allowedPortLabels(src, 'video-depth'), src.kind).toContain('input-video');
+      const res = validateEdge([src, dst], [], edge(src.id, dst.id, 'input-video'));
+      expect(res.ok, src.kind).toBe(true);
+    }
+  });
+
+  it('图片资产与音频资产连到灰度被媒体校验拒绝', () => {
+    const dst = gray();
+    for (const media of ['image', 'audio']) {
+      const src = assetNode(`a-${media}`, media);
+      expect(allowedPortLabels(src, 'video-depth')).not.toContain('input-video');
+      const res = validateEdge([src, dst], [], edge(src.id, dst.id, 'input-video'));
+      expect(res.ok, media).toBe(false);
+      expect(res.errors[0]!.code).toBe('port-not-allowed');
+    }
+  });
+
+  it('灰度产物可作 ref-video/ref-audio,不能作 first-frame;下游按视频推导', () => {
+    expect(allowedPortLabels(gray(), 'shot')).toEqual(['ref-video', 'ref-audio']);
+    const shot = shotNode('s');
+    expect(validateEdge([gray(), shot], [], edge('g', 's', 'first-frame')).ok).toBe(false);
+    expect(deriveShotRefsFromEdges([gray(), shot], [edge('g', 's', 'ref-video')], 's')).toEqual([
+      { path: '/out/g.mp4', role: 'ref-video', auto: true },
+    ]);
+    expect(allowedPortLabels(gray(), 'frame-grab')).toEqual(['input-video']);
+    expect(allowedPortLabels(gray(), 'video-upscale')).toEqual(['input']);
+    expect(allowedPortLabels(gray(), 'audio-ref')).toEqual(['input-audio']);
+    expect(allowedPortLabels(gray(), 'video-dub')).toContain('input-video');
+    expect(allowedPortLabels(gray(), 'timeline')).toEqual(['clip']);
+    expect(allowedPortLabels(gray(), 'video-depth')).toEqual(['input-video']);
+  });
+});

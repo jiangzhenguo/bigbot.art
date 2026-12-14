@@ -12,12 +12,14 @@
  *    故 env 必须在 import 前设好(与 project-cover-store.test.ts 同口径)。
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { chmodSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const tmpHome = mkdtempSync(join(tmpdir(), 'bbart-lora-store-'));
+const H3_BIN = join(tmpHome, 'h3');
 process.env.BIGBOTART_HOME = tmpHome;
+process.env.BIGBOTART_H3_BIN = H3_BIN;
 
 let SettingsStore: typeof import('../settings.js').SettingsStore;
 let AccelStore: typeof import('../lora.js').AccelStore;
@@ -31,6 +33,8 @@ function fakePackDir(name: string): string {
 }
 
 beforeAll(async () => {
+  writeFileSync(H3_BIN, '#!/bin/sh\necho "  --lora PATH[:STRENGTH]  Fold at load"\n');
+  chmodSync(H3_BIN, 0o755);
   SettingsStore = (await import('../settings.js')).SettingsStore;
   AccelStore = (await import('../lora.js')).AccelStore;
   requiredH3Transformer = (await import('../lora.js')).requiredH3Transformer;
@@ -173,6 +177,46 @@ describe('AccelStore · install 的 kind 与步数校验', () => {
     expect(r.packs?.find((p) => p.name === 'legacy')?.kind).toBe('accel');
   });
 
+  it('运行时清单包登记前探测 h3 能力，并回填 layout/loraManifest', () => {
+    const { settings, accel } = freshStore();
+    settings.patch({ accelPacks: [], accelPreseedV2: true, accelPreseedV3: true, accelPreseedV4: true });
+    const dir = fakePackDir('manifest-install');
+    writeFileSync(join(dir, 'FL2VA', 'lora.txt'), '/tmp/style.safetensors:1.0\n');
+    const r = accel.install({ name: '运行时风格', path: dir, kind: 'style', steps: 20 });
+    expect(r.ok).toBe(true);
+    expect(r.packs?.find((p) => p.name === '运行时风格')).toMatchObject({
+      layout: 'manifest', loraManifest: 'FL2VA/lora.txt', exists: true,
+    });
+  });
+
+  it('旧 h3 不支持运行时 LoRA 时拒绝登记清单包，不允许静默出底模', () => {
+    const { settings, accel } = freshStore();
+    settings.patch({ accelPacks: [], accelPreseedV2: true, accelPreseedV3: true, accelPreseedV4: true });
+    writeFileSync(H3_BIN, '#!/bin/sh\necho "  --info  Inspect model"\n');
+    chmodSync(H3_BIN, 0o755);
+    const dir = fakePackDir('manifest-unsupported');
+    writeFileSync(join(dir, 'FL2VA', 'lora.txt'), '/tmp/style.safetensors\n');
+    const r = accel.install({ name: '旧引擎清单', path: dir, kind: 'style', steps: 20 });
+    expect(r.ok).toBe(false);
+    expect(r.error).toMatch(/重编 h3|不支持运行时 LoRA/);
+    writeFileSync(H3_BIN, '#!/bin/sh\necho "  --lora PATH[:STRENGTH]  Fold at load"\n');
+    chmodSync(H3_BIN, 0o755);
+  });
+
+  it('清单叠在已烘培 transformer 上时拒绝登记并在提交原因中指名', () => {
+    const { settings, accel } = freshStore();
+    const dir = fakePackDir('double-baked');
+    writeFileSync(join(dir, 'FL2VA', 'lora.txt'), '/tmp/style.safetensors\n');
+    writeFileSync(join(dir, 'FL2VA', 'transformer', '.lora_manifest.json'), '{}');
+    settings.patch({
+      accelPacks: [{ id: 'double', name: '双重融合', path: dir, kind: 'style', steps: 20 }],
+      accelPreseedV2: true, accelPreseedV3: true, accelPreseedV4: true,
+    });
+    expect(accel.install({ name: '双重融合', path: dir, kind: 'style', steps: 20 }).error).toContain('融合两次');
+    expect(accel.resolveAccel({ enabled: true, packId: 'double' }, 'FL2VA')).toBeNull();
+    expect(accel.unavailableReason({ enabled: true, packId: 'double' }, 'FL2VA')).toContain('融合两次');
+  });
+
   it('Ref2VA 单目标本地融合目录也可登记,并明确标记实际变体', () => {
     const { settings, accel } = freshStore();
     settings.patch({ accelPacks: [], accelPreseedV2: true, accelPreseedV3: true });
@@ -297,5 +341,72 @@ describe('AccelStore · resolveAccel / defaultShotAccel 的 kind 语义', () => 
     });
     const r = accel.defaultShotAccel();
     expect(r).toMatchObject({ enabled: true, packId: 't8', steps: 8 });
+  });
+});
+
+describe('AccelStore · H3 Image 图片 LoRA', () => {
+  function fakeImagePackDir(name: string): string {
+    const dir = join(tmpHome, 'packs', name);
+    mkdirSync(join(dir, 'transformer'), { recursive: true });
+    mkdirSync(join(dir, 'vae'), { recursive: true });
+    return dir;
+  }
+
+  it('根目录 transformer+vae 自动登记为图片包,resolveImageLora 只换 modelDir', () => {
+    const { settings, accel } = freshStore();
+    settings.patch({ accelPacks: [], accelPreseedV2: true, accelPreseedV3: true, accelPreseedV4: true });
+    const dir = fakeImagePackDir('image-style');
+    writeFileSync(join(dir, 'lora.txt'), '/tmp/image-style.safetensors:1.0\n');
+    // 即使目录表单还带着视频侧默认值,图片目录也统一归一为 style + 固定 6 步。
+    const installed = accel.install({ name: '图片风格', path: dir, kind: 'accel', steps: 8 });
+    expect(installed.ok).toBe(true);
+    const pack = installed.packs?.find((p) => p.name === '图片风格')!;
+    expect(pack).toMatchObject({ domain: 'image', kind: 'style', steps: 6, targets: ['Image'], exists: true, layout: 'manifest', loraManifest: 'lora.txt' });
+    expect(accel.resolveImageLora({ enabled: true, packId: pack.id })).toMatchObject({ modelDir: dir });
+    expect(accel.resolveImageLora({ enabled: false, packId: pack.id })).toBeNull();
+  });
+
+  it('视频提交不会选用图片默认包;图片提交显式选视频包会指名拒绝', () => {
+    const { settings, accel } = freshStore();
+    const image = fakeImagePackDir('image-default');
+    const video = fakePackDir('video-fallback');
+    settings.patch({
+      accelPacks: [
+        { id: 'image', name: '图片包', path: image, kind: 'style', steps: 6, domain: 'image', default: true },
+        { id: 'video', name: '视频包', path: video, kind: 'style', steps: 20 },
+      ],
+      accelPreseedV2: true,
+      accelPreseedV3: true,
+      accelPreseedV4: true,
+    });
+    expect(accel.resolveAccel({ enabled: true }, 'FL2VA')).toMatchObject({ modelDir: video });
+    expect(accel.resolveAccel({ enabled: true, packId: 'image' }, 'FL2VA')).toBeNull();
+    expect(accel.resolveImageLora({ enabled: true, packId: 'video' })).toBeNull();
+    expect(accel.imageLoraUnavailableReason({ enabled: true, packId: 'video' })).toContain('视频模型包');
+  });
+
+  it('节点可直选已融合目录,不登记到全局模型包库', () => {
+    const { settings, accel } = freshStore();
+    settings.patch({ accelPacks: [], accelPreseedV2: true, accelPreseedV3: true, accelPreseedV4: true });
+    const dir = fakeImagePackDir('image-inline');
+    const resolved = accel.resolveImageLora({ enabled: true, modelDir: dir, name: '直选融合目录' });
+    expect(resolved).toMatchObject({ modelDir: dir, pack: { name: '直选融合目录', domain: 'image' } });
+    expect(settings.get().accelPacks).toEqual([]);
+  });
+
+  it('图片包缺 vae 不就绪,避免到 VAE 编码阶段才失败', () => {
+    const { settings, accel } = freshStore();
+    const dir = join(tmpHome, 'packs', 'image-no-vae');
+    mkdirSync(join(dir, 'transformer'), { recursive: true });
+    settings.patch({
+      accelPacks: [{ id: 'broken', name: '残缺图片包', path: dir, kind: 'style', steps: 6, domain: 'image' }],
+      accelPreseedV2: true,
+      accelPreseedV3: true,
+      accelPreseedV4: true,
+    });
+    expect(accel.resolveImageLora({ enabled: true, packId: 'broken' })).toBeNull();
+    expect(accel.imageLoraUnavailableReason({ enabled: true, packId: 'broken' })).toContain('transformer 与 vae');
+    expect(accel.resolveImageLora({ enabled: true, modelDir: dir })).toBeNull();
+    expect(accel.imageLoraUnavailableReason({ enabled: true, modelDir: dir })).toContain('已融合完成的 H3 Image 目录');
   });
 });

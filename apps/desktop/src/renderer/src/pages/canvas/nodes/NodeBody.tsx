@@ -459,6 +459,31 @@ export function NodeBody({ node: n, nodes, takeResults, assetMeta = {} }: NodeBo
         </div>
       );
     }
+    case 'video-depth': {
+      const outVid = productOf(n);
+      const elapsed = Number(d.elapsedSec);
+      const inputState = String(d.inputAssetId ?? '')
+        ? `输入 · 资产 ${String(d.inputAssetId).slice(0, 8)}`
+        : (d.inputVideoFrom as { nodeId?: string } | undefined)?.nodeId
+          ? `输入 · 节点 ${String((d.inputVideoFrom as { nodeId: string }).nodeId).slice(0, 8)}`
+          : '输入待绑定';
+      return (
+        <div className="nb">
+          {outVid ? (
+            <VideoThumb src={outputUrlOf(outVid)} badge="Depth" />
+          ) : (
+            <div className="nthumb" style={{ aspectRatio: '16/9', display: 'grid', placeItems: 'center', background: 'var(--surface-warm)', border: '1.5px dashed var(--border)', color: 'var(--meta)', fontSize: 11, textAlign: 'center', padding: 6 }}>
+              深度估计 · 近亮远暗
+              <br />
+              {inputState}
+            </div>
+          )}
+          <div className="nmeta mono">
+            Depth Anything V2{Number.isFinite(elapsed) && elapsed > 0 ? ` · ${elapsed}s` : ''}
+          </div>
+        </div>
+      );
+    }
     case 'tts-gen': {
       const text = String(d.text ?? '');
       const chars = text.replace(/\s/g, '').length;

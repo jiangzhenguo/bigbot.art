@@ -29,7 +29,7 @@ function job(patch: Partial<BridgeJob> = {}): BridgeJob {
   };
 }
 
-describe('DSH 资源任务模型', () => {
+describe('生成任务模型', () => {
   it('按契约映射媒体与状态组，取消归入失败', () => {
     expect(mediaOf(job({ kind: 'video.shot' }))).toBe('video');
     expect(mediaOf(job({ kind: 'image.edit' }))).toBe('image');
@@ -41,13 +41,24 @@ describe('DSH 资源任务模型', () => {
     expect(tabOf(job({ status: 'cancelled' }))).toBe('failed');
   });
 
-  it('增量合并且只保留 DSH；同 id 保留更新快照', () => {
+  it('增量合并聚合 DSH / MCP / CLI 外部来源；同 id 保留更新快照', () => {
     const old = job();
     const latest = job({ status: 'succeeded', progress: 1, updatedAt: '2026-11-13T07:02:00.000Z' });
     const other = job({ id: 'remote-1', source: 'remote' });
-    const added = job({ id: 'bridge-2', status: 'queued' });
-    expect(mergeBridgeJobs([old], [other, latest, added])).toEqual([latest, added]);
+    const added = job({ id: 'bridge-2', status: 'queued', source: 'cli' });
+    expect(mergeBridgeJobs([old], [other, latest, added])).toEqual([latest, other, added]);
     expect(mergeBridgeJobs([latest], [old])).toEqual([latest]);
+  });
+
+  it('筛选 MCP(remote) 任务与 DSH/CLI 同列展示', () => {
+    const remote = job({ id: 'mcp-image', source: 'remote', status: 'succeeded', kind: 'image.generate' });
+    const dsh = job({ id: 'dsh-video', source: 'dsh', status: 'succeeded', kind: 'video.shot' });
+    const cli = job({ id: 'cli-audio', source: 'cli', status: 'running', kind: 'audio.tts' });
+    expect(filterDshJobs([remote, dsh, cli], { tab: 'done', media: 'all', query: '' }).map((item) => item.id)).toEqual([
+      'mcp-image',
+      'dsh-video',
+    ]);
+    expect(filterDshJobs([remote, dsh, cli], { tab: 'active', media: 'all', query: '' }).map((item) => item.id)).toEqual(['cli-audio']);
   });
 
   it('筛选排序：成功组按 finishedAt 倒序，其余按 updatedAt 倒序', () => {
@@ -82,8 +93,8 @@ describe('DSH 资源任务模型', () => {
       job({ id: 'd', status: 'cancelled', kind: 'image.edit', title: '取消修图' }),
       job({ id: 'e', source: 'cli', status: 'running' }),
     ];
-    expect(countDshJobs(jobs, { media: 'all', query: '' })).toEqual({ active: 1, done: 1, failed: 2 });
-    expect(countDshJobs(jobs, { media: 'image', query: '' })).toEqual({ active: 1, done: 0, failed: 1 });
+    expect(countDshJobs(jobs, { media: 'all', query: '' })).toEqual({ active: 2, done: 1, failed: 2 });
+    expect(countDshJobs(jobs, { media: 'image', query: '' })).toEqual({ active: 2, done: 0, failed: 1 });
     expect(countDshJobs(jobs, { media: 'all', query: '旁白' })).toEqual({ active: 0, done: 0, failed: 1 });
   });
 

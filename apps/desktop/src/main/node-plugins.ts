@@ -110,7 +110,7 @@ const MEDIA_BY_EXTENSION: Record<string, NodePluginMedia> = {
 const MEDIA_BY_NODE_KIND: Record<string, NodePluginMedia> = {
   'image-gen': 'image', 'image-edit': 'image', 'image-upscale': 'image',
   'image-crop': 'image', 'image-stitch': 'image', 'image-split': 'image', 'frame-grab': 'image',
-  shot: 'video', 'video-upscale': 'video', timeline: 'video', document: 'document',
+  shot: 'video', 'video-upscale': 'video', 'video-depth': 'video', timeline: 'video', document: 'document',
 };
 
 /** bba-plugin:// 只放行这些图片后缀（缩略图用途；不开放任意文件类型）。 */

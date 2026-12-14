@@ -1,13 +1,12 @@
 /**
  * AccelStore — h3 模型包(加速 / 风格 / 风格加速)管理
  *
- * 背景(h3c-usage skill / docs/MiniMax-H3-加速-LoRA-使用手册.md §7):
- * h3.c CLI 不接受 `--lora` 参数(源码 0 hit);「LoRA」一律离线融合成完整模型目录后换 `-d`:
- *  - **加速包**(kind='accel',缺省)= 蒸馏模型目录(MiniMax-H3-turbo-T8test 等)+ 4/6/8 步,省 60-80% 时间;
- *  - **风格包**(kind='style',2026-10 新增)= 风格 LoRA 离线融合目录(MiniMax-H3-mystic 等,
- *    merge_lora_h3.py 烤入)+ 正常步数(20/30),**不省时间**;
- *  - **风格加速包**(kind='style-accel',2026-10-13 新增)= 风格 LoRA + turbo LoRA 双融合目录
- *    (MiniMax-H3-mystic-turbo)+ 4/6/8 步,**画风与提速兼得**。
+ * 背景(h3c-usage skill / docs/MiniMax-H3-运行时LoRA接入说明.md):
+ * h3.c ≥ 2026-12 支持 `--lora` 与分区清单；新包默认「底模软链 + lora.txt」运行时融合，
+ * 旧离线烘培目录继续可用，二者都通过换 `-d` 选择：
+ *  - **加速包**(kind='accel',缺省)= 蒸馏/加速 LoRA 包 + 4/6/8 步,省 60-80% 时间;
+ *  - **风格包**(kind='style')= 风格 LoRA 包 + 正常步数(20/30),**不省时间**;
+ *  - **风格加速包**(kind='style-accel')= 风格 + turbo 按清单顺序叠加 + 4/6/8 步。
  * 三者互斥:都是换 -d 模型目录,一个镜头同一时刻只能选一个包。
  *
  * 持久化:`~/.bigbotart/settings.json` 的 `accelPacks` 数组(仅登记,不拷贝/删除磁盘)。
@@ -15,8 +14,10 @@
  * 每波只迁一次,用户之后删除不复活 —— 与技能 tombstone 同目的)。
  */
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { basename, join, relative } from 'node:path';
 import type { AccelPack, AccelPackKind, H3TransformerTarget } from '@bigbotart/shared';
+import { h3RuntimeLoraDoubleBakeError, h3RuntimeLoraDoubleBakeTargets, h3RuntimeLoraManifestPaths, probeH3RuntimeLora } from '@bigbotart/providers';
 import type { SettingsStore } from './settings';
 
 /** v1 既有预置 id(老库里它们要么存在、要么被用户删过 —— 迁移时一律不再补) */
@@ -52,8 +53,7 @@ const PRESEED: AccelPack[] = [
     installedAt: 'preseed',
   },
   {
-    /* 风格+加速双融合(2026-10-13):mystic 画风 LoRA + turbo v4 step600 LoRA 先后融进同一目录
-     * (本机构建配方做过张量级逐位验证:mystic-turbo == mystic + turbo,FL2VA/Ref2VA 都融)。 */
+    /* 风格+加速清单包：底模软链 + FL2VA/Ref2VA 各一份 mystic → turbo 运行时清单。 */
     id: 'mystic-turbo',
     name: 'MiniMax-H3-mystic-turbo',
     path: '/Users/jiangzhenguo/ai/h3/MiniMax-H3-mystic-turbo',
@@ -74,9 +74,11 @@ export function validSteps(kind: AccelPackKind, v: unknown): v is number {
   return kind === 'style' ? v >= 4 && v <= 50 : v === 4 || v === 6 || v === 8;
 }
 
-/** 目录实际包含的 transformer 变体(不再把「只有一个空目录」当成可用)。 */
+/** 目录实际包含的 transformer 变体；H3 Image 是根目录 transformer+vae，不在 Image/ 子目录。 */
 export function packTargets(path: string): H3TransformerTarget[] {
-  return (['FL2VA', 'Ref2VA'] as const).filter((target) => existsSync(join(path, target, 'transformer')));
+  const video = (['FL2VA', 'Ref2VA'] as const).filter((target) => existsSync(join(path, target, 'transformer')));
+  const image = existsSync(join(path, 'transformer')) && existsSync(join(path, 'vae'));
+  return image ? [...video, 'Image'] : video;
 }
 
 /** 旧版单变体根目录,无法仅凭目录结构判断变体,保留兼容。 */
@@ -87,9 +89,27 @@ function hasLegacyPackLayout(path: string): boolean {
 /** 包目录合法性;传 target 时同时校验当前提交所需变体,旧版根目录布局无法判定则按兼容放行。 */
 function packValid(path: string, target?: H3TransformerTarget): boolean {
   if (!existsSync(path)) return false;
+  if (h3RuntimeLoraDoubleBakeTargets(path, ['FL2VA', 'Ref2VA', 'Image']).length > 0) return false;
+  // 图片目录不能走旧版视频 model_index.json 的兼容放行：缺 vae 会在编码阶段才失败。
+  if (target === 'Image') return packTargets(path).includes('Image');
   if (hasLegacyPackLayout(path)) return true;
   const targets = packTargets(path);
   return target ? targets.includes(target) : targets.length > 0;
+}
+
+function packRuntimeMetadata(path: string, targets: H3TransformerTarget[]): Pick<AccelPack, 'layout' | 'loraManifest'> {
+  const manifests = h3RuntimeLoraManifestPaths(path, targets);
+  return {
+    layout: manifests.length > 0 ? 'manifest' : 'baked',
+    ...(manifests[0] ? { loraManifest: relative(path, manifests[0]) } : {}),
+  };
+}
+
+function runtimeLoraInstallError(path: string, targets: H3TransformerTarget[]): string | null {
+  if (h3RuntimeLoraManifestPaths(path, targets).length === 0) return null;
+  const bin = process.env.BIGBOTART_H3_BIN ?? join(homedir(), 'ai', 'h3', 'h3.c', 'h3');
+  const probe = probeH3RuntimeLora(bin);
+  return probe.supported ? null : `${probe.error ?? 'h3 不支持运行时 LoRA'}。清单包登记已取消，请重编 h3.c 后再试`;
 }
 
 /** 当前提交实际需要哪个 transformer:参考图/视频/音频参考走 Ref2VA,其余(含首尾帧)走 FL2VA。 */
@@ -148,12 +168,13 @@ export class AccelStore {
       return {
         ...p,
         targets: targets.length > 0 ? targets : hasLegacyPackLayout(p.path) ? p.targets : targets,
+        ...packRuntimeMetadata(p.path, targets),
         exists: packValid(p.path),
       };
     });
   }
 
-  /** 安装:校验目录存在且含至少一个 h3 变体后登记;kind 缺省 accel,步数按 kind 校验 */
+  /** 安装:校验目录、双重融合与运行时能力后登记;kind 缺省 accel,步数按 kind 校验 */
   install(input: { name: string; path: string; steps?: number; kind?: AccelPackKind }): { ok: boolean; packs?: AccelPack[]; error?: string } {
     this.ensureSeeded();
     const name = input.name?.trim();
@@ -162,19 +183,28 @@ export class AccelStore {
     if (!name) return { ok: false, error: '请填模型包名称' };
     if (!path) return { ok: false, error: '请填模型目录路径' };
     if (!existsSync(path)) return { ok: false, error: `目录不存在: ${path}` };
-    if (!packValid(path)) return { ok: false, error: '不是合法模型目录(缺 FL2VA/Ref2VA transformer 或旧版 model_index.json)' };
+    const targets = packTargets(path);
+    const doubleBakeError = h3RuntimeLoraDoubleBakeError(path, targets);
+    if (doubleBakeError) return { ok: false, error: doubleBakeError };
+    if (!packValid(path)) return { ok: false, error: '不是合法模型目录(缺 FL2VA/Ref2VA transformer、H3 Image 根目录 transformer+vae,或旧版 model_index.json)' };
+    const runtimeError = runtimeLoraInstallError(path, targets);
+    if (runtimeError) return { ok: false, error: runtimeError };
     if (input.steps !== undefined && !validSteps(kind, input.steps)) {
       return { ok: false, error: kind === 'style' ? '风格包步数须为 4-50 的整数(推荐 20/30)' : '加速类包步数只支持 4、6 或 8' };
     }
     const packs = this.settings.get().accelPacks ?? [];
     if (packs.some((p) => p.path === path)) return { ok: false, error: '该目录已登记过' };
+    const imageOnly = targets.includes('Image') && !targets.some((t) => t !== 'Image');
     const pack: AccelPack = {
       id: `accel-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
       name,
       path,
-      steps: input.steps ?? (kind === 'style' ? 20 : 6),
-      kind,
-      targets: packTargets(path),
+      // 图片引擎采样表固定 6 步：登记图片目录时不保留无意义的视频类型/步数。
+      steps: imageOnly ? 6 : input.steps ?? (kind === 'style' ? 20 : 6),
+      kind: imageOnly ? 'style' : kind,
+      domain: imageOnly ? 'image' : 'video',
+      targets,
+      ...packRuntimeMetadata(path, targets),
       installedAt: new Date().toISOString(),
     };
     this.settings.patch({ accelPacks: [...packs, pack] });
@@ -237,7 +267,7 @@ export class AccelStore {
   defaultShotAccel(): { enabled: true; packId: string; steps: number } | null {
     if (!this.settings.get().accelDefaultEnabled) return null;
     this.ensureSeeded();
-    const packs = (this.settings.get().accelPacks ?? []).filter((p) => packKind(p) !== 'style');
+    const packs = (this.settings.get().accelPacks ?? []).filter((p) => p.domain !== 'image' && packKind(p) !== 'style');
     const pack = packs.find((p) => p.default) ?? packs[0];
     if (!pack || !packValid(pack.path)) return null;
     const kind = packKind(pack);
@@ -252,7 +282,10 @@ export class AccelStore {
     target?: H3TransformerTarget,
   ): { modelDir: string; steps: number; kind: AccelPackKind } | null {
     if (!accel?.enabled) return null;
-    const packs = this.settings.get().accelPacks ?? PRESEED;
+    const all = this.settings.get().accelPacks ?? PRESEED;
+    // 图片包与视频包互不混用；显式选了图片包时直接判不可用，不能退回默认视频包。
+    if (accel.packId && all.find((p) => p.id === accel.packId)?.domain === 'image') return null;
+    const packs = all.filter((p) => p.domain !== 'image');
     const pack = packs.find((p) => p.id === accel.packId)
       ?? packs.find((p) => p.default)
       ?? packs[0];
@@ -260,6 +293,59 @@ export class AccelStore {
     const kind = packKind(pack);
     const steps = validSteps(kind, accel.steps) ? (accel.steps as number) : validSteps(kind, pack.steps) ? (pack.steps as number) : kind === 'style' ? 20 : 6;
     return { modelDir: pack.path, steps, kind };
+  }
+
+  /**
+   * H3 Image 支持运行时清单与旧烘培目录：只替换图片 Provider 的 -d，固定 6 步不变。
+   * 显式 packId 必须指向图片包；缺省才使用默认图片包或第一个图片包。
+   */
+  resolveImageLora(
+    lora: { enabled?: boolean; packId?: string; modelDir?: string; name?: string } | undefined,
+  ): { modelDir: string; pack: AccelPack } | null {
+    if (!lora?.enabled) return null;
+    // 节点可直接选择清单包或已融合目录，不强制登记到全局模型包库。
+    const directDir = lora.modelDir?.trim();
+    if (directDir) {
+      if (!packValid(directDir, 'Image')) return null;
+      const pack: AccelPack = {
+        id: 'inline-image-lora',
+        name: lora.name?.trim() || basename(directDir),
+        path: directDir,
+        kind: 'style',
+        steps: 6,
+        domain: 'image',
+        targets: ['Image'],
+        ...packRuntimeMetadata(directDir, ['Image']),
+        exists: true,
+      };
+      return { modelDir: directDir, pack };
+    }
+    const packs = this.list().filter((p) => p.domain === 'image' || p.targets?.includes('Image'));
+    const pack = lora.packId
+      ? packs.find((p) => p.id === lora.packId)
+      : packs.find((p) => p.default) ?? packs[0];
+    if (!pack || !packValid(pack.path, 'Image')) return null;
+    return { modelDir: pack.path, pack };
+  }
+
+  /** 图片 LoRA 不可用时给出可操作原因，尤其指出「选成了视频包」这种域错配。 */
+  imageLoraUnavailableReason(lora: { enabled?: boolean; packId?: string; modelDir?: string; name?: string } | undefined): string {
+    if (lora?.modelDir?.trim()) {
+      const direct = lora.modelDir.trim();
+      const doubleBakeError = h3RuntimeLoraDoubleBakeError(direct, ['Image']);
+      if (doubleBakeError) return doubleBakeError;
+      return `图片 LoRA 目录不可用:${direct}。请选择运行时清单包或已融合完成的 H3 Image 目录,根目录必须同时含 transformer 与 vae`;
+    }
+    const generic = '图片 LoRA 已启用但不可用 · 请选择含 lora.txt 的运行时清单包或旧烘培目录,或到设置页安装图片模型包';
+    if (!lora?.packId) return generic;
+    const pack = (this.settings.get().accelPacks ?? []).find((p) => p.id === lora.packId);
+    if (!pack) return `${generic}(找不到所选包 ${lora.packId})`;
+    if (pack.domain !== 'image' && !packTargets(pack.path).includes('Image')) {
+      return `图片 LoRA 选择无效:「${pack.name}」是视频模型包。请改选 H3 Image 图片包,或到设置页以 H3 Image 为作用目标重新构建`;
+    }
+    const doubleBakeError = h3RuntimeLoraDoubleBakeError(pack.path, ['Image']);
+    if (doubleBakeError) return doubleBakeError;
+    return `图片 LoRA「${pack.name}」目录不可用:${pack.path}。H3 Image 包根目录必须同时含 transformer 与 vae`;
   }
 
   /** resolveAccel 返回 null 时的具体原因;模式错配必须指名所需/实际变体,不能笼统说成“目录缺失”。 */
@@ -271,7 +357,10 @@ export class AccelStore {
     if (!accel?.enabled) return generic;
     const packs = this.settings.get().accelPacks ?? PRESEED;
     const pack = packs.find((p) => p.id === accel.packId) ?? packs.find((p) => p.default) ?? packs[0];
-    if (!pack || !packValid(pack.path)) return generic;
+    if (!pack || !existsSync(pack.path)) return generic;
+    const doubleBakeError = h3RuntimeLoraDoubleBakeError(pack.path, ['FL2VA', 'Ref2VA', 'Image']);
+    if (doubleBakeError) return doubleBakeError;
+    if (!packValid(pack.path)) return generic;
     if (target && !packValid(pack.path, target)) {
       const actual = packTargets(pack.path);
       const actualText = actual.length > 0 ? actual.join(' + ') : '无法判定变体的旧版目录';

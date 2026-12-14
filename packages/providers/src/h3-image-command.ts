@@ -9,11 +9,13 @@
  * 引擎事实(不要在这里「补」视频旗标):
  * - 步数固定 6,不接受 --steps / --guidance / --negative-prompt
  * - 尺寸只走 --image-size,不走 --width / --height / --frames
- * - 默认 SSD streaming;只有 resident=true 才传 --image-resident
- * - 绝不复用视频的 --ssd-streaming
+ * - 默认 SSD streaming;仅 resident=true 时传 --image-resident
+ * - 运行时 LoRA 清单可与默认 SSD 流式并存(引擎首次 fold 进 H3_LORA_CACHE);勿因清单强制常驻
+ * - 绝不复用视频的 --ssd-streaming(视频清单包仍与 --ssd-streaming 互斥)
  * - 参考图合计最多 16 张(inputPath 在前,其后按 ref-image 顺序)
  * - `h3 --image --info` 会因缺少 -p 失败,探测必须走 --help,不要用 --info
  */
+import { h3RuntimeLoraDoubleBakeError } from './h3-runtime-lora.js';
 
 export const H3_IMAGE_MODEL = 'MiniMax/MiniMax-H3-Image';
 export const H3_IMAGE_MAX_REFERENCES = 16;
@@ -151,6 +153,9 @@ export function buildH3ImageArgs(opts: H3ImageCliOptions): string[] {
   if (!opts.outputPath?.trim()) issues.push('输出路径不能为空');
   if (issues.length > 0) throw new Error(issues.join('; '));
 
+  const doubleBakeError = h3RuntimeLoraDoubleBakeError(opts.modelDir, ['Image']);
+  if (doubleBakeError) throw new Error(doubleBakeError);
+  // 图像模式默认 SSD streaming；运行时 LoRA 走 H3_LORA_CACHE，不必因清单强制 --image-resident。
   const args = ['--image'];
   if (opts.resident === true) args.push('--image-resident');
   args.push(

@@ -4,7 +4,10 @@
  * 背景:参考视频此前在画布侧全链路缺失(连线可见、提交静默丢弃);补上后
  * `--ref-video` / `--ref-silent-video` 必须真的落到命令行上,否则「连通了但没生效」会重演。
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterAll } from 'vitest';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { buildH3Args, validateParams, outputSeconds, type H3CliOptions } from '../h3c-command.js';
 
 const base: H3CliOptions = {
@@ -378,5 +381,35 @@ describe('validateParams · ⑧ 参考组合(h3 引擎硬校验)', () => {
 
   it('⑧ 不给任何参考字段的老调用方不受影响(向后兼容)', () => {
     expect(validateParams({ steps: 30, layers: 50, reuse: 1, frames: 124 })).toEqual([]);
+  });
+});
+
+describe('运行时 LoRA 清单 · SSD 与双融合防呆', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'bbart-h3-command-lora-'));
+  const pack = join(tmp, 'manifest-pack');
+  afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+
+  it('无清单时保留 --ssd-streaming', () => {
+    const args = buildH3Args({ ...base, modelDir: join(tmp, 'base'), ssdStreaming: true });
+    expect(args).toContain('--ssd-streaming');
+  });
+
+  it('任一分区有清单时，显式开关与 extra 里的 SSD flag 都不进入命令', () => {
+    mkdirSync(join(pack, 'Ref2VA'), { recursive: true });
+    writeFileSync(join(pack, 'Ref2VA', 'lora.txt'), '/tmp/ref.safetensors:1.0\n');
+    const args = buildH3Args({
+      ...base,
+      modelDir: pack,
+      ssdStreaming: true,
+      extra: ['--ssd-streaming', '--profile'],
+    });
+    expect(args).not.toContain('--ssd-streaming');
+    expect(args).toContain('--profile');
+  });
+
+  it('清单叠在已烘培 transformer 上时构造命令即拒绝', () => {
+    mkdirSync(join(pack, 'Ref2VA', 'transformer'), { recursive: true });
+    writeFileSync(join(pack, 'Ref2VA', 'transformer', '.lora_manifest.json'), '{}');
+    expect(() => buildH3Args({ ...base, modelDir: pack })).toThrow(/融合两次|烘培/);
   });
 });

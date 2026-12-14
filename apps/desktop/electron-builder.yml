@@ -9,11 +9,14 @@ asar: true
 # 对话报 "ModelsImpl is not a constructor"。
 asarUnpack:
   - "**/node_modules/**"
+  # Python 读不了 app.asar;深度脚本必须解包后才能被 spawn
+  - "resources/depth_video.py"
 npmRebuild: false
 files:
   - out/**/*
   - package.json
   - node_modules/**/*
+  - resources/**/*
   - "!**/*.map"
   - "!**/*.{ts,tsx}"
   - "!**/{test,__tests__,tests}/**"

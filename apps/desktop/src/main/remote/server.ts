@@ -5,7 +5,8 @@
  * 中继开启时即使没有 Tailscale 也只绑 127.0.0.1,供本机隧道回连。绝不绑 0.0.0.0。
  * BIGBOTART_REMOTE_LOOPBACK=1 只绑回环,给没有 Tailscale 的 dry-run 冒烟用。
  *
- * 回到 127.0.0.1 不等于免登录。/rpc、/media、/events 仍要会话 cookie。
+ * 回到 127.0.0.1 不等于免登录。/rpc 与 /events 要会话 cookie；/media 也接受 Bearer。
+ * /mcp 是无状态 Streamable HTTP 端点，接受远程口令/本机令牌 Bearer 或有效会话。
  * 同机程序可以用 remote-local-token.json 里的本机令牌换 cookie(仅回环、非隧道;
  * 见 auth.ts 的 rotateLocalToken),免去手工粘贴口令;网页读不到该文件。
  * 只有带进程内隧道密钥的回环连接,才采信它带来的客户端 IP 和 https。
@@ -41,6 +42,7 @@ import {
 import { resolveAssetFile, resolveOutputFile } from './media';
 import { isThumbWidth, thumbnailFor } from './thumbnail';
 import { dispatchRpc, type IpcHandler } from './rpc';
+import { handleBigBotArtMcpRequest } from './mcp';
 import { isLoopback, tailscaleDnsName, tailscaleIpv4, tailscaleLogin } from './tailscale';
 
 const BODY_LIMIT = 32 * 1024 * 1024;
@@ -50,7 +52,7 @@ const BODY_LIMIT = 32 * 1024 * 1024;
  * 文件名带 id/时间戳,内容不会被原地替换,所以可以放心缓存一周。
  * 没有这条,每次打开首页都要重下全部封面(实测 27.6MB / ~80 秒)。
  */
-const MEDIA_CACHE_CONTROL = 'public, max-age=604800';
+const MEDIA_CACHE_CONTROL = 'private, max-age=604800';
 const PING_MS = 25_000;
 
 const MIME: Record<string, string> = {
@@ -140,6 +142,14 @@ function originIsHttps(origin: string | undefined): boolean {
   return typeof origin === 'string' && origin.toLowerCase().startsWith('https://');
 }
 
+/** MCP/媒体下载使用标准 Bearer；口令与本机令牌明文都不写日志。 */
+function bearerToken(req: IncomingMessage): string | null {
+  const raw = req.headers.authorization;
+  if (typeof raw !== 'string') return null;
+  const match = /^Bearer ([A-Za-z0-9._~+/=-]+)$/i.exec(raw);
+  return match?.[1] ?? null;
+}
+
 const EMPTY_RELAY: RelayTunnelStatus = { enabled: false, url: '', connected: false, hasPairingKey: false };
 
 async function pipeWebResponse(res: ServerResponse, web: Response): Promise<void> {
@@ -179,9 +189,12 @@ export function createRemoteServer(deps: RemoteServerDeps): RemoteControl {
   const dataDir = deps.dataDir ?? DATA_DIR;
   const sessions = new SessionStore();
   const limiter = new LoginLimiter();
+  const mcpLimiter = new LoginLimiter();
   const sockets = new Set<WebSocketSocket>();
   const servers: Array<ReturnType<typeof createServer>> = [];
   let hosts: string[] = [];
+  /** MCP 的 Host 允许清单：回环 + 实际绑定地址 + Tailscale DNS + 中继主机。 */
+  let allowedHostNames = new Set<string>(['127.0.0.1', 'localhost', '::1']);
   let port = DEFAULT_REMOTE_PORT;
   let listening = false;
   let urls: string[] = [];
@@ -270,6 +283,33 @@ export function createRemoteServer(deps: RemoteServerDeps): RemoteControl {
     return { ip, https: req.headers[PROTO_HEADER] === 'https' };
   }
 
+  /** Bearer 口令可跨尾网使用；本机令牌仍严格限回环且非隧道。 */
+  function bearerAuthed(req: IncomingMessage): boolean {
+    const token = bearerToken(req);
+    if (!token) return false;
+    const localAllowed = isLoopback(clientIp(req)) && trustedTunnel(req) === null;
+    if (localAllowed && verifyLocalToken(dataDir, token)) return true;
+    return verifyPassphrase(dataDir, token);
+  }
+
+  function sessionOrBearerAuthed(req: IncomingMessage): boolean {
+    return authed(req) || bearerAuthed(req);
+  }
+
+  /** Host 必须是我们实际服务的名字/IP；仅 Origin==Host 挡不住 DNS rebinding。 */
+  function hostAllowed(req: IncomingMessage): boolean {
+    const raw = req.headers.host;
+    if (typeof raw !== 'string' || !raw) return false;
+    let hostname = '';
+    try {
+      hostname = new URL(`http://${raw}`).hostname.toLowerCase();
+    } catch {
+      return false;
+    }
+    const bare = hostname.startsWith('[') && hostname.endsWith(']') ? hostname.slice(1, -1) : hostname;
+    return allowedHostNames.has(hostname) || allowedHostNames.has(bare);
+  }
+
   function requestClient(req: IncomingMessage): { ip: string; secureCookie: boolean } {
     const trust = trustedTunnel(req);
     // 公网这一跳是 TLS 时要加 Secure。隧道自身看到的 scheme 取决于反代
@@ -292,6 +332,53 @@ export function createRemoteServer(deps: RemoteServerDeps): RemoteControl {
           return;
         }
       }
+      if (path === '/mcp') {
+        // MCP 是无状态 POST 端点；Host 允许清单 + Origin 校验共同防 DNS rebinding。
+        if (!hostAllowed(req)) {
+          json(res, 403, { ok: false, error: 'Host 不在允许清单内' });
+          return;
+        }
+        if (!originAllowed(req.headers.origin, req.headers.host)) {
+          json(res, 403, { ok: false, error: 'Origin 与 Host 不一致' });
+          return;
+        }
+        if (req.method !== 'POST') {
+          json(res, 405, {
+            jsonrpc: '2.0',
+            error: { code: -32000, message: 'Method not allowed; use POST /mcp' },
+            id: null,
+          }, { allow: 'POST' });
+          return;
+        }
+        const ip = requestClient(req).ip;
+        if (mcpLimiter.isLocked(ip)) {
+          json(res, 429, { ok: false, error: 'MCP 鉴权失败次数过多，请稍后再试' });
+          return;
+        }
+        if (!sessionOrBearerAuthed(req)) {
+          mcpLimiter.fail(ip);
+          deps.logger.log('warn', `MCP 鉴权失败 ${ip}`);
+          json(res, 401, { ok: false, error: 'MCP 需要 Bearer 口令、本机令牌或有效会话' }, {
+            'www-authenticate': 'Bearer realm="bigbotart-mcp"',
+          });
+          return;
+        }
+        mcpLimiter.succeed(ip);
+        const raw = await readBody(req);
+        let parsedBody: unknown;
+        try {
+          parsedBody = JSON.parse(raw.toString('utf8')) as unknown;
+        } catch {
+          json(res, 400, {
+            jsonrpc: '2.0',
+            error: { code: -32700, message: 'MCP 请求不是合法 JSON' },
+            id: null,
+          });
+          return;
+        }
+        await handleBigBotArtMcpRequest(req, res, { handlers: deps.handlers, logger: deps.logger }, parsedBody);
+        return;
+      }
       if (req.method === 'GET' && path === '/session') {
         json(res, authed(req) ? 200 : 401, authed(req) ? { ok: true } : { ok: false, error: '未登录' });
         return;
@@ -306,11 +393,16 @@ export function createRemoteServer(deps: RemoteServerDeps): RemoteControl {
         json(res, 200, { ok: true }, { 'set-cookie': sessionSetCookie('', 0, client.secureCookie) });
         return;
       }
-      if (path === '/rpc' || path.startsWith('/media/') || path === '/events') {
+      if (path === '/rpc' || path === '/events') {
         if (!authed(req)) {
           json(res, 401, { ok: false, error: '未登录' });
           return;
         }
+      }
+      // MCP 返回的 mediaPath 使用同一 Bearer；浏览器仍可使用既有会话 cookie。
+      if (path.startsWith('/media/') && !sessionOrBearerAuthed(req)) {
+        json(res, 401, { ok: false, error: '未登录' });
+        return;
       }
       if (req.method === 'POST' && path === '/rpc') {
         await handleRpc(req, res);
@@ -618,6 +710,17 @@ export function createRemoteServer(deps: RemoteServerDeps): RemoteControl {
         return;
       }
     }
+    const nextAllowedHosts = new Set<string>(['127.0.0.1', 'localhost', '::1']);
+    for (const host of bindHosts) nextAllowedHosts.add(host.toLowerCase());
+    if (dns) nextAllowedHosts.add(dns.toLowerCase());
+    if (relayOn && relayUrl) {
+      try {
+        nextAllowedHosts.add(new URL(relayUrl).hostname.toLowerCase());
+      } catch {
+        /* 非法中继地址由隧道侧单独报错 */
+      }
+    }
+    allowedHostNames = nextAllowedHosts;
     const buildUrls = (listenPort: number) => {
       const shown = new Set<string>();
       for (const host of bindHosts) shown.add(`http://${host}:${listenPort}/`);

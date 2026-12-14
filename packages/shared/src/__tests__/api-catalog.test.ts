@@ -5,10 +5,10 @@ import { describe, expect, it } from 'vitest';
 import { API_CATALOG, EVENT_CATALOG, RPC_CATALOG } from '../api-catalog.js';
 
 describe('API 目录', () => {
-  it('144 个 RPC + 8 个事件,名字不重复', () => {
-    expect(RPC_CATALOG).toHaveLength(144);
+  it('146 个 RPC + 8 个事件,名字不重复', () => {
+    expect(RPC_CATALOG).toHaveLength(146);
     expect(EVENT_CATALOG).toHaveLength(8);
-    expect(API_CATALOG).toHaveLength(152);
+    expect(API_CATALOG).toHaveLength(154);
     const names = API_CATALOG.map((e) => e.name);
     expect(new Set(names).size).toBe(names.length);
   });
@@ -44,5 +44,17 @@ describe('API 目录', () => {
     expect(RPC_CATALOG.find((e) => e.name === 'setNodePluginEnabled')?.flags).toEqual(['desktopOnly']);
     expect(RPC_CATALOG.find((e) => e.name === 'removeNodePlugin')?.flags).toEqual(['desktopOnly']);
     expect(RPC_CATALOG.find((e) => e.name === 'runNodePlugin')?.flags).toEqual(['long']);
+  });
+
+  it('提示词翻译使用独立长任务频道', () => {
+    const translate = RPC_CATALOG.find((e) => e.name === 'translatePrompt');
+    expect(translate?.ipcChannel).toBe('translate-prompt');
+    expect(translate?.flags).toEqual(['long']);
+  });
+
+  it('深度灰度使用 video-depth 频道,并声明 pathArg/long', () => {
+    const depth = RPC_CATALOG.find((e) => e.name === 'videoDepth');
+    expect(depth?.ipcChannel).toBe('video-depth');
+    expect(depth?.flags).toEqual(['pathArg', 'long']);
   });
 });

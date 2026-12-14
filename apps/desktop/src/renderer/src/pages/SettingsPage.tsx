@@ -1279,7 +1279,7 @@ export default function SettingsPage({ onNavigate, onBack, backLabel }: Settings
     kind: 'accel' | 'style' | 'style-accel';
     target: LocalLoraInstallInput['target'];
   }>({ source: 'directory', name: '', path: '', steps: 8, kind: 'accel', target: 'FL2VA' });
-  /* 风格包(mystic 等)下载+融合构建:状态 / 进行中 / 最新进度消息 */
+  /* 风格包(mystic 等)下载+运行时清单构建:状态 / 进行中 / 最新进度消息 */
   const [styleStatus, setStyleStatus] = useState<Record<string, import('@bigbotart/shared').StyleModelStatus>>({});
   const [styleBuilding, setStyleBuilding] = useState<string | null>(null);
   const [styleProgress, setStyleProgress] = useState<Record<string, string>>({});
@@ -1329,8 +1329,8 @@ export default function SettingsPage({ onNavigate, onBack, backLabel }: Settings
     void api.accelList()
       .then((packs) => {
         setAccelPacks(packs);
-        // 风格类包顺带拉一次构建状态(mystic / mystic-turbo 的「下载+融合」入口按它渲染)
-        for (const p of packs) if (p.kind === 'style' || p.kind === 'style-accel') refreshStyleStatus(p.id);
+        // 风格类包顺带拉一次构建状态(mystic / mystic-turbo 的「下载+清单」入口按它渲染)
+        for (const p of packs) if (p.domain !== 'image' && (p.kind === 'style' || p.kind === 'style-accel')) refreshStyleStatus(p.id);
       })
       .catch(() => setAccelPacks([]));
   };
@@ -1365,7 +1365,7 @@ export default function SettingsPage({ onNavigate, onBack, backLabel }: Settings
       return;
     }
     if (form.source === 'lora' && form.kind === 'style-accel') {
-      setAccelMsg(t('单个 LoRA 只能安装为加速或风格包;风格加速请先安装已双融合的目录'));
+      setAccelMsg(t('单个 LoRA 只能安装为加速或风格包;风格加速请先安装同时含风格与加速的模型目录'));
       return;
     }
     const api = window.bigbotart;
@@ -1388,25 +1388,25 @@ export default function SettingsPage({ onNavigate, onBack, backLabel }: Settings
     }
     if (typeof api.accelInstallLora !== 'function') {
       setAccelInstalling(false);
-      setAccelMsg(t('LoRA 融合通道尚未加载,请重启应用后再试'));
+      setAccelMsg(t('运行时 LoRA 构建通道尚未加载,请重启应用后再试'));
       return;
     }
     setStyleBuilding(LOCAL_LORA_BUILD_ID);
-    setStyleProgress((m) => ({ ...m, [LOCAL_LORA_BUILD_ID]: t('准备本地 LoRA 融合…') }));
+    setStyleProgress((m) => ({ ...m, [LOCAL_LORA_BUILD_ID]: t('准备本地 LoRA 运行时清单…') }));
     void api.accelInstallLora({
       name: form.name.trim(),
       loraPath: form.path.trim(),
-      kind: form.kind === 'style' ? 'style' : 'accel',
-      steps: form.steps,
+      kind: form.target === 'Image' ? 'style' : form.kind === 'style' ? 'style' : 'accel',
+      steps: form.target === 'Image' ? 6 : form.steps,
       target: form.target,
     })
       .then((r) => {
         if (r.ok) {
           setAccelPacks(r.packs ?? []);
           setAccelForm((f) => ({ ...f, name: '', path: '', steps: 8, kind: 'accel', target: 'FL2VA' }));
-          setAccelMsg(t('已安装「{name}」· LoRA 融合完成并登记', { name: form.name.trim() }));
+          setAccelMsg(t('已安装「{name}」· 运行时清单已生成并登记', { name: form.name.trim() }));
         } else {
-          setAccelMsg(r.error ?? t('LoRA 融合安装失败'));
+          setAccelMsg(r.error ?? t('LoRA 清单包安装失败'));
         }
       })
       .catch((e) => setAccelMsg(e instanceof Error ? e.message : String(e)))
@@ -2548,20 +2548,20 @@ export default function SettingsPage({ onNavigate, onBack, backLabel }: Settings
               </div>
             </div>
 
-            {/* 🧩 h3 模型包(加速 / 风格):h3.c 不接受 --lora,一律换 -d 模型目录;风格包 = 画风 LoRA 离线融合 */}
+            {/* 🧩 h3 模型包:统一换 -d；新包使用底模软链 + 运行时清单，旧烘培目录兼容 */}
             <div className="group" data-group="lora" data-od-id="settings-lora" hidden={group !== 'lora'}>
               <div className="gh">
                 <b>{t('🧩 h3 模型包')}</b>
                 <span className="spacer" />
                 <span className="mono mut" style={{ fontSize: 11 }}>
-                  {t('加速(蒸馏)/ 风格(LoRA 融合)· h3.c -d 目录(非 .safetensors)')}
+                  {t('加速 / 风格 · 运行时清单或旧烘培目录 · h3.c -d')}
                 </span>
               </div>
               <div className="srow">
                 <div className="grow">
                   <b>{t('模型包管理')}</b>
                   <div className="sub">
-                    {t('镜头开启「模型包」时 -d 换用所选包目录:⚡ 加速包 = 蒸馏 + 4/8 步(省 60-80% 时间);🎨 风格包 = 画风 LoRA 融合 + 20/30 步(不提速);🎨⚡ 风格加速包 = 双融合 + 4/8 步(画风与提速兼得)。三者互斥,一个镜头只能选一个(手册 §8/§9)')}
+                    {t('视频镜头与 H3 Image 图片节点都可选择对应模型包。新构建默认生成底模软链 + lora.txt 运行时清单(共享底模、秒级完成)，旧离线融合目录继续可用；图片固定 6 步，视频与图片包互不混选。')}
                   </div>
                 </div>
                 <span className="badge ok">
@@ -2601,24 +2601,26 @@ export default function SettingsPage({ onNavigate, onBack, backLabel }: Settings
               ) : (
                 accelPacks.map((p) => {
                   const pKind = p.kind === 'style' ? 'style' : p.kind === 'style-accel' ? 'style-accel' : 'accel';
-                  const isStyleLike = pKind !== 'accel';
+                  const isImage = p.domain === 'image' || p.targets?.includes('Image');
+                  const isStyleLike = !isImage && pKind !== 'accel';
                   const st = isStyleLike ? styleStatus[p.id] : undefined;
                   const building = styleBuilding === p.id;
                   return (
                     <div className="mdl-row" key={p.id} style={{ flexWrap: 'wrap' }}>
                       <div className="grow">
                         <b>
-                          {pKind === 'style' ? '🎨 ' : pKind === 'style-accel' ? '🎨⚡ ' : '⚡ '}
+                          {isImage ? '🖼️ ' : pKind === 'style' ? '🎨 ' : pKind === 'style-accel' ? '🎨⚡ ' : '⚡ '}
                           {p.name}
                           {p.default ? t(' · 默认') : ''}
                           <span className="mut" style={{ fontSize: 11, marginLeft: 6 }}>
-                            {pKind === 'style' ? t('风格') : pKind === 'style-accel' ? t('风格加速') : t('加速')}
+                            {isImage ? t('图片 LoRA') : pKind === 'style' ? t('风格') : pKind === 'style-accel' ? t('风格加速') : t('加速')}
+                            {p.layout === 'manifest' ? t(' · 运行时清单') : ''}
                           </span>
                         </b>
                         <div className="sub mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
-                          {p.path} · {t('推荐 {n} 步', { n: p.steps ?? 8 })}
+                          {p.path} · {isImage ? t('H3 Image · 固定 6 步') : t('推荐 {n} 步', { n: p.steps ?? 8 })}{p.loraManifest ? ` · ${p.loraManifest}` : ''}
                         </div>
-                        {/* 风格类包构建状态:LoRA/基础模型/脚本缺什么直接列出(不假装能构建) */}
+                        {/* 风格类包构建状态:LoRA/基础模型/分区清单缺什么直接列出 */}
                         {isStyleLike && st && !st.mergedReady && st.buildable && st.missing.length > 0 && (
                           <div className="sub" style={{ fontSize: 11, color: 'var(--warn)' }}>
                             {t('构建待备:{list}', { list: st.missing.join(' · ') })}
@@ -2642,16 +2644,16 @@ export default function SettingsPage({ onNavigate, onBack, backLabel }: Settings
                             className="btn btn-s btn-sm"
                             data-od-id={`style-build-${p.id}`}
                             disabled={styleBuilding !== null}
-                            title={t('下载 LoRA(HF/Civitai)并用 merge_lora_h3.py 离线融合进基础模型副本 · 需基础模型已就绪 + 约 123GB 磁盘 + 20-60 分钟')}
+                            title={t('下载 LoRA(HF/Civitai)，链接底模 transformer 并写分区 lora.txt · 共享底模，通常秒级完成；旧真实 transformer 会被替换')}
                             onClick={() => startStyleBuild(p.id)}
                           >
-                            {t('下载 + 融合构建')}
+                            {t('下载 + 运行时清单构建')}
                           </button>
                         )
                       ) : (
                         <span className="badge err">{t('目录缺失')}</span>
                       )}
-                      {!p.default && (
+                      {!p.default && !isImage && (
                         <button className="btn btn-s btn-sm" onClick={() => setDefaultAccel(p.id)}>
                           {t('设默认')}
                         </button>
@@ -2667,7 +2669,7 @@ export default function SettingsPage({ onNavigate, onBack, backLabel }: Settings
                 <div className="srow accel-install" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
                   <div>
                     <b>{t('安装模型包')}</b>
-                    <div className="sub">{t('直接选择本地已构建模型目录，或选择 LoRA 文件融合后安装，无需手动填写路径。')}</div>
+                    <div className="sub">{t('直接选择本地模型目录，或选择 LoRA 文件生成运行时清单后安装，无需手动填写路径。')}</div>
                   </div>
                   <div className="row g8" style={{ flexWrap: 'wrap' }}>
                     {(['directory', 'lora'] as const).map((source) => (
@@ -2707,7 +2709,7 @@ export default function SettingsPage({ onNavigate, onBack, backLabel }: Settings
                     <span className="input-w">
                       <input
                         aria-label={t('模型包名称')}
-                        placeholder={accelForm.kind === 'style' ? t('名称,如 MiniMax-H3-mystic') : accelForm.kind === 'style-accel' ? t('名称,如 MiniMax-H3-mystic-turbo') : t('名称,如 MiniMax-H3-turbo-T8test')}
+                        placeholder={accelForm.target === 'Image' ? t('名称,如 MiniMax-H3-Image-my-lora') : accelForm.kind === 'style' ? t('名称,如 MiniMax-H3-mystic') : accelForm.kind === 'style-accel' ? t('名称,如 MiniMax-H3-mystic-turbo') : t('名称,如 MiniMax-H3-turbo-T8test')}
                         value={accelForm.name}
                         disabled={accelInstallBusy}
                         onChange={(e) => setAccelForm((f) => ({ ...f, name: e.target.value }))}
@@ -2721,50 +2723,62 @@ export default function SettingsPage({ onNavigate, onBack, backLabel }: Settings
                   ) : (
                     <div className="sub">{accelForm.source === 'directory' ? t('尚未选择目录') : t('尚未选择 LoRA 文件')}</div>
                   )}
-                  <div className="row g8" style={{ flexWrap: 'wrap', alignItems: 'center' }}>
-                    <span className="mut" style={{ fontSize: 11 }}>{t('类型')}</span>
-                    {(accelForm.source === 'directory' ? (['accel', 'style', 'style-accel'] as const) : (['accel', 'style'] as const)).map((k) => (
-                      <button
-                        type="button"
-                        key={k}
-                        className={`chip${accelForm.kind === k ? ' on' : ''}`}
-                        disabled={accelInstallBusy}
-                        onClick={() => setAccelForm((f) => ({ ...f, kind: k, steps: k === 'style' ? 20 : 6 }))}
-                      >
-                        {k === 'style' ? t('风格') : k === 'style-accel' ? t('风格加速') : t('加速')}
-                      </button>
-                    ))}
-                    <span className="mut" style={{ fontSize: 11, marginLeft: 4 }}>{t('推荐步数')}</span>
-                    {(accelForm.kind === 'style' ? ([20, 30] as const) : ([4, 6, 8] as const)).map((s) => (
-                      <button
-                        type="button"
-                        key={s}
-                        className={`chip${accelForm.steps === s ? ' on' : ''}`}
-                        disabled={accelInstallBusy}
-                        onClick={() => setAccelForm((f) => ({ ...f, steps: s }))}
-                      >
-                        {t('{n} 步', { n: s })}
-                      </button>
-                    ))}
-                  </div>
+                  {accelForm.target === 'Image' && accelForm.source === 'lora' ? (
+                    <div className="sub">{t('图片 LoRA · 软链 H3 Image 根目录 transformer 并写 lora.txt，复制 vae；生成固定 6 步且自动常驻权重。')}</div>
+                  ) : (
+                    <div className="row g8" style={{ flexWrap: 'wrap', alignItems: 'center' }}>
+                      <span className="mut" style={{ fontSize: 11 }}>{t('类型')}</span>
+                      {(accelForm.source === 'directory' ? (['accel', 'style', 'style-accel'] as const) : (['accel', 'style'] as const)).map((k) => (
+                        <button
+                          type="button"
+                          key={k}
+                          className={`chip${accelForm.kind === k ? ' on' : ''}`}
+                          disabled={accelInstallBusy}
+                          onClick={() => setAccelForm((f) => ({ ...f, kind: k, steps: k === 'style' ? 20 : 6 }))}
+                        >
+                          {k === 'style' ? t('风格') : k === 'style-accel' ? t('风格加速') : t('加速')}
+                        </button>
+                      ))}
+                      <span className="mut" style={{ fontSize: 11, marginLeft: 4 }}>{t('推荐步数')}</span>
+                      {(accelForm.kind === 'style' ? ([20, 30] as const) : ([4, 6, 8] as const)).map((s) => (
+                        <button
+                          type="button"
+                          key={s}
+                          className={`chip${accelForm.steps === s ? ' on' : ''}`}
+                          disabled={accelInstallBusy}
+                          onClick={() => setAccelForm((f) => ({ ...f, steps: s }))}
+                        >
+                          {t('{n} 步', { n: s })}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   {accelForm.source === 'lora' ? (
                     <div className="accel-lora-target">
                       <div className="row g8" style={{ flexWrap: 'wrap', alignItems: 'center' }}>
                         <span className="mut" style={{ fontSize: 11 }}>{t('作用目标')}</span>
-                        {(['FL2VA', 'Ref2VA', 'both'] as const).map((target) => (
+                        {(['FL2VA', 'Ref2VA', 'both', 'Image'] as const).map((target) => (
                           <button
                             type="button"
                             key={target}
                             className={`chip${accelForm.target === target ? ' on' : ''}`}
                             data-od-id={`settings-accel-target-${target}`}
                             disabled={accelInstallBusy}
-                            onClick={() => setAccelForm((f) => ({ ...f, target }))}
+                            onClick={() => setAccelForm((f) => ({
+                              ...f,
+                              target,
+                              ...(target === 'Image'
+                                ? { kind: 'style' as const, steps: 6 }
+                                : f.target === 'Image' ? { steps: 20 } : {}),
+                            }))}
                           >
-                            {target === 'both' ? t('两者') : target}
+                            {target === 'both' ? t('两者') : target === 'Image' ? 'H3 Image' : target}
                           </button>
                         ))}
                       </div>
-                      <div className="sub">{t('目标须与 LoRA 训练变体一致；「两者」会把同一文件分别融合到 FL2VA 和 Ref2VA，仅作者明确兼容时使用。')}</div>
+                      <div className="sub">{accelForm.target === 'Image'
+                        ? t('用于 MiniMax-H3-Image 文生图与参考编辑；软链设置页「引擎」中的图片基础模型并写运行时清单。')
+                        : t('目标须与 LoRA 训练变体一致；「两者」会把同一文件分别写入 FL2VA 和 Ref2VA 清单，仅作者明确兼容时使用。')}</div>
                     </div>
                   ) : null}
                   <div className="accel-install-actions">
@@ -2776,7 +2790,7 @@ export default function SettingsPage({ onNavigate, onBack, backLabel }: Settings
                       onClick={installAccel}
                     >
                       {accelForm.source === 'lora'
-                        ? styleBuilding === LOCAL_LORA_BUILD_ID ? t('融合构建中…') : t('融合并安装')
+                        ? styleBuilding === LOCAL_LORA_BUILD_ID ? t('清单构建中…') : t('运行时构建并安装')
                         : accelInstalling ? t('安装中…') : t('安装目录')}
                     </button>
                     {styleBuilding === LOCAL_LORA_BUILD_ID ? (
@@ -2795,8 +2809,8 @@ export default function SettingsPage({ onNavigate, onBack, backLabel }: Settings
                   ) : (
                     <div className="mut" style={{ fontSize: 11 }}>
                       {accelForm.source === 'directory'
-                        ? t('目录须含 FL2VA 或 Ref2VA；登记不拷贝文件，删除只注销不删磁盘。')
-                        : t('h3.c 不能直接挂载 LoRA：将复制基础组件并离线融合为新目录，成功后才登记。融合需较多磁盘空间，可能耗时 20–60 分钟；失败或取消不会安装。')}
+                        ? t('视频目录须含 FL2VA 或 Ref2VA；图片目录须含根级 transformer 与 vae。登记不拷贝文件，删除只注销不删磁盘。')
+                        : t('将复制基础组件、软链底模 transformer 并写分区 lora.txt，成功后才登记。无需再烘培 62 GiB 权重，通常秒级完成；清单不能与旧烘培权重或 SSD 流式叠加，失败或取消不会安装。')}
                     </div>
                   )}
                 </div>

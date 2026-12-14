@@ -123,7 +123,7 @@ describe('远程媒体接口', () => {
     const full = await fetch(`${base}/media/asset/${name}`, { headers: { cookie } });
     expect(full.status).toBe(200);
     // 媒体文件名带 id/时间戳,内容不会变 → 长缓存
-    expect(full.headers.get('cache-control')).toBe('public, max-age=604800');
+    expect(full.headers.get('cache-control')).toBe('private, max-age=604800');
     const fullBytes = (await full.arrayBuffer()).byteLength;
 
     if (process.platform === 'darwin') {

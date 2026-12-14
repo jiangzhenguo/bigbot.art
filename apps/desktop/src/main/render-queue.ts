@@ -13,6 +13,7 @@ import type {
   RenderRequest,
   RenderStatus,
 } from '@bigbotart/shared';
+import { h3UsesRuntimeLora } from '@bigbotart/providers';
 import type { SettingsStore } from './settings';
 import type { DebugLogger } from './logger';
 
@@ -229,12 +230,17 @@ export class RenderQueue {
 
     const req0: RenderRequest = job.req
       ?? { provider: providerId, nodeId: job.nodeId, slot: job.slot === 'video' ? 'video' : 'image', params: {} };
-    // 全局「SSD 流式读权重」开关(设置页通用,默认关):视频任务在提交前注入 params.ssdStreaming,
-    // h3c provider 据此追加 --ssd-streaming(覆盖画布/Agent 两条提交路径;不改动已存 job.req)
-    const req: RenderRequest =
-      job.slot === 'video' && this.settings.get().ssdStreaming === true
-        ? { ...req0, params: { ...(req0.params ?? {}), ssdStreaming: true } }
-        : req0;
+    // 全局「SSD 流式读权重」开关:视频任务在提交前注入 params.ssdStreaming。
+    // 清单包与流式互斥：队列先不注入，Provider/命令构造器还会再兜底，覆盖画布与 Agent。
+    const modelDir = String(req0.params?.modelDir ?? '');
+    const runtimeManifest = p.id === 'h3c' && h3UsesRuntimeLora(modelDir, ['FL2VA', 'Ref2VA']);
+    const wantsSsd = job.slot === 'video' && this.settings.get().ssdStreaming === true;
+    if (runtimeManifest && wantsSsd) {
+      this.logger?.log('info', `[queue] job=${job.id} 使用运行时 LoRA 清单，忽略 SSD 流式读权重（互斥）`);
+    }
+    const req: RenderRequest = wantsSsd && !runtimeManifest
+      ? { ...req0, params: { ...(req0.params ?? {}), ssdStreaming: true } }
+      : req0;
 
     let handle: RenderJobHandle;
     try {

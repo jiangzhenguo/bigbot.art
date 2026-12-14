@@ -40,7 +40,7 @@ describe('capabilityOf:节点 kind + mode → 能力', () => {
 
   it('image-upscale → 超分;纯 ffmpeg 节点 / 视频节点 → undefined(无模型)', () => {
     expect(capabilityOf('image-upscale')).toBe('image.upscale');
-    for (const k of ['image-crop', 'image-stitch', 'image-split', 'frame-grab', 'video-upscale', 'shot', 'asset']) {
+    for (const k of ['image-crop', 'image-stitch', 'image-split', 'frame-grab', 'video-upscale', 'video-depth', 'shot', 'asset']) {
       expect(capabilityOf(k), k).toBeUndefined();
     }
   });

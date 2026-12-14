@@ -36,6 +36,27 @@ export interface H3ProgressEvent {
   total: number;
 }
 
+/** `h3: LoRA <path> strength <s> (<n> targets)` 的结构化结果。 */
+export interface H3LoraLogEntry {
+  path: string;
+  strength: number;
+  targets: number;
+}
+
+export function parseH3LoraLogLine(raw: string): H3LoraLogEntry | null {
+  const line = raw.replace(/\u001b\[[0-9;]*[A-Za-z]/g, '').trim();
+  const m = /^h3: LoRA (.+) strength (-?(?:\d+(?:\.\d+)?|\.\d+)) \((\d+) targets\)$/.exec(line);
+  if (!m) return null;
+  const strength = Number(m[2]);
+  const targets = Number(m[3]);
+  if (!Number.isFinite(strength) || !Number.isInteger(targets)) return null;
+  return { path: m[1]!, strength, targets };
+}
+
+function loraBaseName(path: string): string {
+  return path.replace(/[/\\]+$/, '').split(/[/\\]/).pop() || path;
+}
+
 /**
  * 阶段权重表:B 的核心 —— 把「各阶段的耗时代价」写成相对权重。
  *
@@ -233,6 +254,7 @@ export class ProgressTracker {
   /** 最近一次「进度真的前进了」的时间戳(ms) */
   private lastAdvanceAt: number;
   private startedAt: number;
+  private loraEntries: H3LoraLogEntry[] = [];
 
   constructor(now: number = Date.now()) {
     this.lastAdvanceAt = now;
@@ -244,6 +266,11 @@ export class ProgressTracker {
    * @returns 解析到的进度事件(不是进度行则为 null);调用方据此决定是否更新 UI
    */
   pushLine(raw: string, now: number = Date.now()): H3ProgressEvent | null {
+    const lora = parseH3LoraLogLine(raw);
+    if (lora) {
+      this.loraEntries.push(lora);
+      return null;
+    }
     const ev = parseProgressLine(raw);
     if (!ev) return null;
     // 「前进」的判定:阶段换了,或同阶段 done 变大
@@ -265,6 +292,19 @@ export class ProgressTracker {
   /** 当前总进度(单调,0..1) */
   get progress(): number {
     return this.maxPct;
+  }
+
+  /** 本任务已确认实际融合的适配器，供状态栏与排障使用。 */
+  get loras(): readonly H3LoraLogEntry[] {
+    return this.loraEntries;
+  }
+
+  /** 简短人读摘要；没有引擎 LoRA 行时返回 undefined，绝不假装已经融合。 */
+  get loraSummary(): string | undefined {
+    if (this.loraEntries.length === 0) return undefined;
+    return this.loraEntries
+      .map((l) => `${loraBaseName(l.path)} ×${l.strength} (${l.targets} targets)`)
+      .join(' + ');
   }
 
   /** 当前阶段文本(给 UI 显示「denoise 5/8」) */

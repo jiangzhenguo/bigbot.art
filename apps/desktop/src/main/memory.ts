@@ -545,7 +545,7 @@ export class MemoryStore {
 
 【旁白 / 配音的唯一通道 — 不许只写进 prompt】
 - 用户要「念出来 / 配音 / 旁白成声」时,必须建 video-dub(已有成片)或 tts-gen(只要音频)再 engine.submit;**禁止**只把旁白写进 shot.prompt 的 Audio 段就算完成(成片里听不到那句旁白,是错误交付)。
-- 选节点:有现成成片(shot / video-upscale / timeline 产物)→ video-dub;只需要一段音色(wav,给镜头当 ref-audio,或同一音色复用)→ tts-gen。
+- 选节点:有现成成片(shot / video-upscale / timeline 产物)→ video-dub;只需要一段音色(wav,给镜头当 ref-audio,或同一音色复用)→ tts-gen。视频生成的深度控制(Depth Anything,近亮远暗的相对深度) → video-depth。
 - **两种音色来源(2026-11 新增)**:
   - data.voiceMode="clone"(缺省)= CosyVoice3 参考音克隆:video-dub 需要两条连线 —— 成片节点 → input-video(单值),音频资产 / audio-ref / tts-gen → ref-voice(单值);tts-gen 只连 ref-voice。未连 ref-voice 时自动使用官方示例音色(3.5s),「只给文字」也能出音。
   - data.voiceMode="design" = **Qwen3-TTS 文字设计音色**:不需要任何参考音,用一句话描述声音;写 data.voiceDescription(如「一位三十多岁的女性,声音温暖沉稳」),或 data.voiceProfile 选内置类型(narrator-male / narrator-female / documentary / news-anchor / warm-female / energetic-young)。可选 data.language(auto/chinese/english/…)与 data.temperature。用户明确说「想要某种音色 / 萝莉音 / 大叔音 / 播音腔 / 文字生成音色」时优先用 design,不要逼用户提供参考音。

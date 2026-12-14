@@ -26,6 +26,7 @@ const RERUNABLE_KINDS = new Set<NodeKind | 'plain'>([
   'image-split',
   'frame-grab',
   'video-upscale',
+  'video-depth',
   'video-dub',
   'tts-gen',
 ]);
@@ -186,9 +187,9 @@ export function InspectorPane({
               (running ? (
                 <div className="vpost-rerun">
                   <button className="btn btn-s rerun-btn" disabled data-od-id="rerun-btn" title="该节点正在处理中">
-                    {selNode.kind === 'video-upscale' ? '增强中…' : '合成中…'}
+                    {selNode.kind === 'video-upscale' ? '增强中…' : selNode.kind === 'video-depth' ? '深度估计中…' : '合成中…'}
                   </button>
-                  {selNode.kind === 'video-upscale' ? (
+                  {selNode.kind === 'video-upscale' || selNode.kind === 'video-depth' ? (
                     <VideoPostCancelButton nodeId={selNode.id} toastMsg={toastMsg} className="btn btn-s rerun-btn" />
                   ) : (
                     <button

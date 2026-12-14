@@ -28,12 +28,14 @@ import {
   SECOND_PASS_CANVAS_MIN_TAIL_STEPS,
 } from '@bigbotart/shared';
 import { buildH3Args, validateParams, TIER_PRESETS } from './h3c-command.js';
+import { h3HelpSupportsRuntimeLora, h3UsesRuntimeLora } from './h3-runtime-lora.js';
 import { normalizeH3ReferenceImages } from './reference-images.js';
 import {
   ProgressTracker,
   splitProgressChunks,
   stallLevel,
   stallMessage,
+  parseH3LoraLogLine,
 } from './h3c-progress.js';
 
 const DATA_DIR = process.env.BIGBOTART_HOME ?? join(homedir(), '.bigbotart');
@@ -210,6 +212,10 @@ export class H3cProvider implements Provider {
       }
     }
 
+    // 主进程 submit-render 已把 accel 解析为 params.modelDir / steps；直接调用方也可覆盖。
+    const modelDir = String(p.modelDir ?? '') || this.modelDir;
+    const runtimeManifest = h3UsesRuntimeLora(modelDir, ['FL2VA', 'Ref2VA']);
+
     // 参数组合防呆(validateParams 统一入口):
     //  ① layers≤40+reuse≥3 → 拒绝
     //  ② 带内嵌音轨的 ref-video + 输出 <2s → 拒绝(h3.c:1146 硬规则,否则入队后才 exit 1)
@@ -234,12 +240,19 @@ export class H3cProvider implements Provider {
     if (issues.length > 0) {
       throw new Error(`h3c 参数防呆: ${issues.join('; ')}`);
     }
+    if (runtimeManifest && p.ssdStreaming === true) {
+      this.onLog?.('[h3] 检测到运行时 LoRA 清单：本次忽略 SSD 流式读权重（与加载时融合互斥），使用常驻权重');
+    }
+    if (runtimeManifest && !this.dryRun) {
+      // 旧二进制会静默忽略清单并出底模，必须在提交前明确拒绝。
+      const help = await runAndCapture(this.bin, ['--help'], 10_000, dirname(this.bin));
+      if (!h3HelpSupportsRuntimeLora(help)) {
+        throw new Error(`当前 h3 二进制不支持运行时 LoRA 清单:${this.bin}。请重编 h3.c，或改用已烘培模型目录`);
+      }
+    }
 
     const outPath = `${this.outDir}/${req.nodeId}_${Date.now()}.mp4`;
     const seconds = Number(p.seconds ?? 0);
-    // 🚀 加速 LoRA:主进程 submit-render 已把 accel 解析为 params.modelDir / steps;
-    // 这里兼容任何直接调用方带 modelDir 覆盖(未带则用构造时的默认模型)
-    const modelDir = String(p.modelDir ?? '') || this.modelDir;
     // Ref2VA:引擎会 STRETCH 参考图到视频画布。先等比补齐到目标画幅,
     // 防止竖版角色卡被压扁后再参与生成(2026-10-28「故事脚本测试」实测)。
     const refImgs = await normalizeH3ReferenceImages(rawRefImgs, {
@@ -331,7 +344,8 @@ export class H3cProvider implements Provider {
             this.onLog(`${ev.phase} ${ev.done}/${ev.total}`);
           }
         } else if (raw.trim()) {
-          // 非进度行 = 真正的日志/错误,保留尾部供失败诊断
+          // 非进度行 = 真正的日志/错误,保留尾部供失败诊断；LoRA 行同时进调试面板。
+          if (parseH3LoraLogLine(raw)) this.onLog?.(`[h3] ${raw.trim()}`);
           errAcc = (errAcc + raw + '\n').slice(-2000);
           this.stderrs.set(taskId, errAcc);
         }
@@ -389,7 +403,7 @@ export class H3cProvider implements Provider {
       return {
         status: 'RUNNING',
         progress: Number(pct.toFixed(3)),
-        stage: stallNote ?? `h3 · ${tracker.stageText}`,
+        stage: stallNote ?? `h3 · ${tracker.stageText}${tracker.loraSummary ? ` · LoRA ${tracker.loraSummary}` : ''}`,
       };
     }
     // 还没解析到任何进度行:可能仍在加载权重 / 编译 Metal shader(首跑可达 30 分钟)。
@@ -483,7 +497,7 @@ function runAndCapture(cmd: string, args: string[], timeoutMs: number, cwd?: str
     child.stderr.on('data', (d: Buffer) => (err += d.toString()));
     child.on('close', (code) => {
       clearTimeout(timer);
-      if (code === 0) resolve(out);
+      if (code === 0) resolve(`${out}\n${err}`);
       else reject(new Error(`exit ${code}: ${err.slice(0, 300)}`));
     });
     child.on('error', (e) => {

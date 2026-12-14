@@ -17,6 +17,7 @@ export type BuiltinNodeKind =
   | 'image-split' // 🆕 图片拆分:一张图等分成多片(长图切片/九宫格切图,纯 ffmpeg)
   | 'frame-grab' // 🆕 视频裁切取帧:从视频截取一帧导出为**图片资源**(ffmpeg,不推理;产物是图片)
   | 'video-upscale' // 🆕 视频增强(超分 + 合修脸):Real-ESRGAN 超分 + GFPGAN/CodeFormer 修脸 + ffmpeg 去块,不走推理队列
+  | 'video-depth' // 深度灰度:Depth Anything V2 逐帧相对深度(近亮远暗),保留帧率/分辨率/音轨
   | 'shot' // 视频镜头(h3.c)
   | 'director' // 运镜调度小样(占位)
   | 'timeline' // 时间线/剪辑
@@ -169,6 +170,8 @@ export interface NodeDataMap {
   'frame-grab': FrameGrabParams;
   /** 🆕 视频增强(超分 + 合修脸):Real-ESRGAN + GFPGAN/CodeFormer + ffmpeg 去块 */
   'video-upscale': VideoUpscaleParams;
+  /** 深度灰度:Depth Anything V2 相对深度视频(近亮远暗,非米制) */
+  'video-depth': VideoDepthParams;
   shot: ShotParams;
   director: { prompt: string };
   timeline: TimelineData;
@@ -458,6 +461,50 @@ export interface FrameGrabParams {
   currentTakeId?: string;
   /** 🆕 提示词来源追溯(占位,保持结构一致) */
   promptFrom?: PromptSource;
+}
+
+/**
+ * 深度灰度参数(video-depth 节点:Depth Anything V2 逐帧推理,不进 h3 队列)。
+ * 输出是相对逆深度:近处亮、远处暗,不是 RGB 去色,也不是米制距离。
+ */
+export interface VideoDepthParams {
+  /** 输入视频来源(镜头/视频增强/时间线/配音/另一条深度,连线派生) */
+  inputVideoFrom?: { nodeId: string };
+  /** 输入视频 Asset id(手动绑定;连线优先) */
+  inputAssetId?: string;
+  /** 深度成片路径 */
+  resultPath?: string;
+  /** 当前绑定 Take */
+  currentTakeId?: string;
+  /** 最近一次运行的墙钟耗时(秒) */
+  elapsedSec?: number;
+  /** 产物时长(秒,ffprobe) */
+  durationSec?: number;
+  width?: number;
+  height?: number;
+  /** 推理设备。缺省 mps;MPS 不可用时明确失败,不静默改 CPU */
+  device?: 'mps' | 'cpu';
+}
+
+/** 深度灰度请求(video-depth IPC / 节点提交) */
+export interface VideoDepthRequest {
+  /** 输入视频绝对路径(须在允许目录内:产物/资产/项目目录) */
+  inputPath: string;
+  /** 发起任务的节点 id(进度事件与取消按此关联) */
+  nodeId?: string;
+  device?: 'mps' | 'cpu';
+}
+
+/** 深度灰度结果 */
+export interface VideoDepthResult {
+  ok: boolean;
+  path?: string;
+  error?: string;
+  width?: number;
+  height?: number;
+  durationSec?: number;
+  /** 实际处理耗时(秒,墙钟) */
+  elapsedSec?: number;
 }
 
 /**
@@ -788,9 +835,9 @@ export interface TtsTooling {
 
 /**
  * 镜头模型包配置(加速 / 风格,二者互斥 —— 都是替换 `h3 -d` 的模型目录,一个镜头只能用一个包)。
- * h3.c CLI 不接受 --lora;「LoRA」一律离线融合成完整模型目录后换 -d:
- *  - 加速包 = 蒸馏模型目录(turbo)+ 少步数(4/8 步),见 docs/MiniMax-H3-加速-LoRA-使用手册.md §8;
- *  - 风格包 = 风格 LoRA 融合目录(如 MiniMax-H3-mystic)+ 正常步数(20/30),**不省时间**。
+ * h3.c ≥ 2026-12 支持运行时 LoRA 清单；新包是底模软链 + lora.txt，旧烘培目录也兼容：
+ *  - 加速包 = 蒸馏/加速 LoRA 包 + 少步数(4/6/8 步);
+ *  - 风格包 = 风格 LoRA 包(如 MiniMax-H3-mystic)+ 正常步数(20/30),**不省时间**。
  */
 export interface ShotAccel {
   /** 本镜头是否启用模型包 */
@@ -801,7 +848,7 @@ export interface ShotAccel {
   steps?: number;
 }
 
-/** h3 模型包类型:accel=蒸馏加速包(turbo,4/6/8 步) / style=风格 LoRA 融合包(mystic 等,正常步数) / style-accel=风格+加速双融合包(mystic-turbo,4/6/8 步提速且带画风) */
+/** h3 模型包类型:accel=加速包 / style=风格包(正常步数) / style-accel=风格+加速按清单叠加(4/6/8 步)；布局可为运行时清单或旧烘培。 */
 export type AccelPackKind = 'accel' | 'style' | 'style-accel';
 
 /** h3 模型包(设置页安装/管理;仅登记,不删磁盘)。`kind` 缺省 = 'accel'(兼容存量数据) */
@@ -814,6 +861,8 @@ export interface AccelPack {
   steps?: number;
   /** 包类型;缺省(老数据无此字段)= 'accel' */
   kind?: AccelPackKind;
+  /** 适用引擎域;缺省 = video。image 包是 H3 Image 根目录(transformer+vae)，与视频包不混选。 */
+  domain?: 'video' | 'image';
   /** 是否默认包(镜头启用模型包未选包时用) */
   default?: boolean;
   installedAt?: string;
@@ -821,6 +870,10 @@ export interface AccelPack {
   exists?: boolean;
   /** 目录实际可用的 transformer 变体;旧版根目录 model_index.json 无法判定时缺省 */
   targets?: Array<import('./style-model').H3TransformerTarget>;
+  /** manifest=底模软链 + 运行时 LoRA 清单；baked=旧离线融合权重。由主进程列表时按磁盘回填。 */
+  layout?: 'manifest' | 'baked';
+  /** 清单模式的第一份清单（相对包目录，如 FL2VA/lora.txt；图片包为 lora.txt）。 */
+  loraManifest?: string;
 }
 
 /** 视频镜头参数(h3.c) */

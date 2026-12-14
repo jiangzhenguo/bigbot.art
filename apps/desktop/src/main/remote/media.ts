@@ -3,7 +3,7 @@
  * 命中后再 realpath,防止符号链接跳出白名单。
  */
 import { realpathSync } from 'node:fs';
-import { join, resolve, sep } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { existsSync } from 'node:fs';
 import { ASSETS_DIR, isValidOutputRelName, outputSearchRoots } from '../assets';
 
@@ -46,6 +46,18 @@ export function resolveAssetFile(name: string): MediaHit | MediaMiss {
   const real = realOrNull(candidate);
   if (!real || !inside(real, root)) return { ok: false, status: 403, error: '资产路径越界' };
   return { ok: true, file: real };
+}
+
+/** 绝对产物路径 → 可下载的相对文件名；保留 images/ 等子目录，目录外/不存在返回 null。 */
+export function outputMediaName(path: string): string | null {
+  const absolute = resolve(path);
+  for (const root of outputSearchRoots()) {
+    const rel = relative(resolve(root), absolute);
+    if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) continue;
+    const name = rel.split(sep).join('/');
+    if (isValidOutputRelName(name) && resolveOutputFile(name).ok) return name;
+  }
+  return null;
 }
 
 export function resolveOutputFile(name: string): MediaHit | MediaMiss {

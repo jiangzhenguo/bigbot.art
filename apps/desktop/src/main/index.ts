@@ -287,11 +287,11 @@ const registry = createRegistry({
 const accel = new AccelStore(settings);
 // 启动即跑设置迁移(2026-10-28:加速类默认 6 步)。不能等用户先打开镜头检查器触发 list()。
 accel.list();
-/** 风格模型包(mystic 等)下载 + 融合构建;进度推送到渲染层设置页 */
+/** 风格模型包(mystic 等)下载 + 运行时清单构建;进度推送到渲染层设置页 */
 const styleModels = new H3StyleModelBuilder((ev) => {
   hub.publish('style-model-progress', ev);
   logger.log(ev.stage === 'error' ? 'error' : 'info', `[style-model] ${ev.packId} ${ev.stage}: ${ev.message}`);
-});
+}, () => settings.get().h3ImageModelDir);
 
 /* ── 数据迁移:平铺文件 → workspaces/<pid>/ 子目录(2026-09-29) ──
  * ⚠️ 必须在**任何 Store 构造之前**执行:ProjectStore 的构造函数就会读画布文件,

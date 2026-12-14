@@ -65,6 +65,7 @@ import {
 } from './stitch';
 import {
   videoUpscale,
+  videoDepth,
   probeVideoPostTooling,
   cancelVideoPost,
   listRunningVideoPost,
@@ -122,6 +123,7 @@ import {
   toChatLlm,
 } from './llm';
 import { listCursorModels } from './cursor-models';
+import { translatePromptText } from './prompt-translator';
 import type {
   RuntimeProbe,
   RenderRequest,
@@ -131,6 +133,7 @@ import type {
   AgentChatResponse,
   RecallMessage,
   VideoUpscaleRequest,
+  VideoDepthRequest,
   VideoPostProgressEvent,
   TtsRequest,
   TtsProgressEvent,
@@ -338,7 +341,7 @@ const submitRenderRequest = (req: RenderRequest) => {
   if (anchorIssues.length > 0) {
     throw new Error(`提交被拒绝:${anchorIssues.map((i) => i.message).join('; ')}`);
   }
-  // 🚀 模型包(加速/风格):开启且 real 模式时把所选包解析成实际 modelDir(-d)+ steps(h3.c 不接受 --lora,见手册 §8)
+  // 🚀 模型包(加速/风格):解析成实际 modelDir(-d)+ steps；清单由 h3 加载时自动发现
   // demo 模式走 mock 占位,不解析(避免包缺失在演示路径误报)
   const accelReq = (params.accel ?? undefined) as { enabled?: boolean; packId?: string; steps?: number } | undefined;
   if (accelReq?.enabled && req.slot === 'video' && settings.get().renderMode === 'real') {
@@ -352,6 +355,14 @@ const submitRenderRequest = (req: RenderRequest) => {
     // kind 透传给 provider:风格包 ETA 不打加速折扣(它换的是画风不是速度)
     params.accel = { ...accelReq, kind: resolved.kind };
     logger.log('info', `submit-render 模型包[${resolved.kind}]: -d ${resolved.modelDir} --steps ${resolved.steps}`);
+  }
+  // H3 Image LoRA:同样替换 -d，但图片引擎固定 6 步，绝不把视频模型包的 steps 写进图片命令。
+  const imageLoraReq = (params.lora ?? undefined) as { enabled?: boolean; packId?: string; modelDir?: string; name?: string } | undefined;
+  if (imageLoraReq?.enabled && req.slot === 'image' && req.provider === 'h3image' && settings.get().renderMode === 'real') {
+    const resolved = accel.resolveImageLora(imageLoraReq);
+    if (!resolved) throw new Error(accel.imageLoraUnavailableReason(imageLoraReq));
+    params.modelDir = resolved.modelDir;
+    logger.log('info', `submit-render 图片 LoRA[${resolved.pack.name}]: -d ${resolved.modelDir}(固定 6 步)`);
   }
   /* ⚠️ 把解析结果**回写 Take**(2026-10-09 事故修复)。
    *
@@ -783,6 +794,16 @@ ipcMain.handle(
   (_e, input: { path: string; mode: 'rows' | 'cols' | 'grid'; count?: number; gridCols?: number; gridRows?: number }) =>
     splitImage(input.path, { mode: input.mode, count: input.count, gridCols: input.gridCols, gridRows: input.gridRows }),
 );
+// 深度灰度(video-depth):Depth Anything V2 逐帧相对深度,与视频增强共用进度/取消
+ipcMain.handle('video-depth', (_e, input: VideoDepthRequest) =>
+  videoDepth(input, {
+    onProgress: (p) => {
+      publish('video-post-progress', {
+        ...p,
+        nodeId: input?.nodeId ?? '',
+      } satisfies VideoPostProgressEvent);
+    },
+  }));
 // 视频增强(video-upscale 节点):去块 → Real-ESRGAN 超分 → GFPGAN/CodeFormer 合修脸(分钟级长任务)
 ipcMain.handle('video-upscale', (_e, input: VideoUpscaleRequest) =>
   // 长任务(分钟级):把主进程阶段回调实时推给渲染层,否则 invoke 期间的 UI 完全没有反馈
@@ -963,7 +984,7 @@ ipcMain.handle('accel-install-lora', async (_e, input: LocalLoraInstallInput) =>
     loraPath: String(input.loraPath ?? ''),
     target: input.target,
   });
-  if (!built.ok || !built.outDir) return { ok: false, error: built.error ?? '本地 LoRA 融合未返回产物目录', outDir };
+  if (!built.ok || !built.outDir) return { ok: false, error: built.error ?? '本地 LoRA 清单构建未返回产物目录', outDir };
   const resultDir = built.outDir;
   const installed = accel.install({ name, path: resultDir, kind: input.kind, steps: input.steps });
   return { ...installed, outDir: resultDir };
@@ -973,10 +994,26 @@ ipcMain.handle('accel-set-default', (_e, id: string | null) => accel.setDefault(
 ipcMain.handle('accel-set-default-enabled', (_e, enabled: boolean) => accel.setDefaultEnabled(enabled));
 ipcMain.handle('accel-get-default-enabled', () => accel.isDefaultEnabled());
 ipcMain.handle('accel-default-shot-config', () => accel.defaultShotAccel());
-// 风格模型包(mystic 等):下载 LoRA + 离线融合构建(分钟~小时级长任务,进度事件 style-model-progress)
+// 风格模型包(mystic 等):下载 LoRA + 底模软链/运行时清单构建(进度事件 style-model-progress)
 ipcMain.handle('style-model-status', (_e, packId: string) => styleModels.status(packId));
 ipcMain.handle('style-model-build', (_e, packId: string) => styleModels.build(packId));
 ipcMain.handle('style-model-cancel', () => styleModels.cancel());
+
+// ---------- IPC:提示词中英互译(复用当前项目 / 全局 LLM 来源) ----------
+ipcMain.handle('translate-prompt', async (_e, input: {
+  projectId?: string | null;
+  text: string;
+  direction: 'en-zh' | 'zh-en';
+}) => {
+  if (!String(input?.text ?? '').trim()) return { ok: false, error: '请先填写需要翻译的文本。' };
+  try {
+    const project = input.projectId ? store.getProject(input.projectId) : undefined;
+    const endpoint = await resolveLlmEndpoint(settings.get(), project?.llmOverride ?? settings.get().llm);
+    return await translatePromptText(endpoint, { text: input.text, direction: input.direction });
+  } catch (e) {
+    return { ok: false, error: `翻译模型不可用:${(e as Error).message}` };
+  }
+});
 
 // ---------- IPC:LLM 来源(五档) ----------
 ipcMain.handle('llm-local-models', (_e, kind: 'lmstudio' | 'ollama' | 'pimlx') => {

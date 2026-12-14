@@ -208,7 +208,8 @@ export function ShotInspector({
       setPacks([]);
       return;
     }
-    void api.accelList().then(setPacks).catch(() => setPacks([]));
+    // 图片 LoRA 包只供 H3 Image 节点选择，不能混进视频镜头。
+    void api.accelList().then((all) => setPacks(all.filter((p) => p.domain !== 'image'))).catch(() => setPacks([]));
   }, []);
   const defaultPackId = packs.find((p) => p.default)?.id ?? packs[0]?.id;
   const selPack = packs.find((p) => p.id === (accel.packId ?? defaultPackId));
@@ -547,7 +548,7 @@ export function ShotInspector({
         </div>
       </div>
 
-      {/* ── 🧩 模型包(加速/风格,互斥):h3.c 不接受 --lora,一律换 -d 模型目录 ── */}
+      {/* ── 🧩 模型包(加速/风格,互斥):统一换 -d；运行时清单由 h3 加载时发现 ── */}
       <div className="f-sec" data-od-id="shot-accel-lora">
         <div className="lbl">🧩 模型包(加速 / 风格)</div>
         <div className="f-row">
@@ -594,6 +595,7 @@ export function ShotInspector({
                     >
                       {p.kind === 'style' ? '🎨 ' : p.kind === 'style-accel' ? '🎨⚡ ' : '⚡ '}
                       {p.name}
+                      {p.layout === 'manifest' ? ' · 运行时清单' : ''}
                       {p.default ? ' · 默认' : ''}
                     </span>
                   ))}
@@ -617,13 +619,13 @@ export function ShotInspector({
             <div className="f-hint">
               {selKind === 'style' ? (
                 <>
-                  🎨 风格模型(画风 LoRA 已离线融合进权重,与加速包互斥—— 一个镜头只能选一个模型包)
+                  🎨 风格模型({selPack?.layout === 'manifest' ? '画风 LoRA 由分区清单在加载时融合' : '画风 LoRA 已离线融合进权重'},与加速包互斥—— 一个镜头只能选一个模型包)
                   <br />
                   开启后(真实推理时生效,demo/mock 模式不解析)-d 换 {selPack?.path ?? '所选模型包'} · --steps {accel.steps ?? packDefaultSteps} · 不省时间(与基础模型同速)
                 </>
               ) : selKind === 'style-accel' ? (
                 <>
-                  🎨⚡ 风格加速模型(画风 LoRA + turbo 双融合:画风与提速兼得,与其他模型包互斥)
+                  🎨⚡ 风格加速模型({selPack?.layout === 'manifest' ? '画风 + turbo 按运行时清单叠加' : '画风 LoRA + turbo 双融合'}:画风与提速兼得,与其他模型包互斥)
                   <br />
                   开启后(真实推理时生效,demo/mock 模式不解析)-d 换 {selPack?.path ?? '所选模型包'} · --steps {accel.steps ?? packDefaultSteps} · 省 60-80% 时间
                   {accel.steps === 4 ? ' · 4 步边缘细节略糊' : accel.steps === 6 ? ' · 6 步默认推荐(速度/质量平衡)' : ' · 8 步更慢、细节更稳'}
@@ -635,10 +637,16 @@ export function ShotInspector({
                   · 加速不随接续链规格继承
                 </>
               )}
+              {selPack?.layout === 'manifest' ? (
+                <>
+                  <br />
+                  运行时清单与 SSD 流式互斥，本次自动使用常驻权重。
+                </>
+              ) : null}
             </div>
           </>
         ) : (
-          <div className="f-hint">模型包 = 换 -d 模型目录:⚡ 加速包(蒸馏 + 4/8 步,省 60-80% 时间)/ 🎨 风格包(画风融合,如 mystic,20/30 步,不提速)/ 🎨⚡ 风格加速包(双融合,如 mystic-turbo,4/8 步提速且带画风)· 需设置页装有模型包</div>
+          <div className="f-hint">模型包 = 换 -d 模型目录:⚡ 加速包(4/6/8 步)/ 🎨 风格包(20/30 步,不提速)/ 🎨⚡ 风格加速包(4/6/8 步)。新包用运行时清单共享底模，旧烘培目录兼容；清单包自动关闭 SSD 流式。</div>
         )}
       </div>
 
